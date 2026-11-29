@@ -2,7 +2,7 @@
 
 Root module that replaces [OhMyKeymint](https://github.com/qwq233/OhMyKeymint)'s keybox with the newest valid public keybox when you tap its Action button. It checks every downloaded keybox on the phone first and installs nothing that is expired, revoked, or has a chain that does not end in one of Google's attestation roots.
 
-It never runs in the background. Each keybox change makes OhMyKeymint delete the app keys tied to the old keybox, so some apps may ask you to sign in again. Updating only when you choose keeps that under your control.
+It never changes the keybox in the background. Each keybox change makes OhMyKeymint delete the app keys tied to the old keybox, so some apps may ask you to sign in again. Updating only when you choose keeps that under your control.
 
 ## Use it
 
@@ -13,6 +13,12 @@ su -c 'sh /data/adb/modules/omk_keybox_updater/update.sh'
 ```
 
 It needs OhMyKeymint installed and enabled, network access, and `curl`.
+
+## Notifications
+
+After boot, the module checks the current keybox in the background and posts a notification when it has expired or Google has revoked it. The notification asks you to tap the Action button, and it comes from Android's Shell app. It appears once per problem, and again after each reboot while the problem lasts.
+
+To check for revocation, the module downloads Google's revocation list after boot and then once a day, retrying when the download fails. It keeps the last list in `/data/adb/omk_keybox_updater/`. The background check never changes the keybox; you still update it yourself.
 
 ## What it does
 
@@ -56,4 +62,4 @@ The sources often carry the same key. On 2026-11-12, Yurikey and Integrity-Box b
 
 ## Uninstall
 
-Remove the module in your root manager. The keybox stays in place. Delete `/data/adb/omk_keybox_updater` to remove the backups.
+Remove the module in your root manager. The keybox stays in place. Delete `/data/adb/omk_keybox_updater` to remove the backups and the saved revocation list.

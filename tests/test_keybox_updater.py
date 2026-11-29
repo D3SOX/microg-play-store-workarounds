@@ -98,7 +98,7 @@ class KeyboxUpdaterTests(unittest.TestCase):
 
         moddir = self.root / 'module'
         moddir.mkdir()
-        for name in ('certinfo.awk', 'keybox.awk'):
+        for name in ('certinfo.awk', 'keybox.awk', 'common.sh'):
             (moddir / name).write_text((MODULE / name).read_text())
         script = (MODULE / 'update.sh').read_text()
         for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
@@ -109,6 +109,13 @@ class KeyboxUpdaterTests(unittest.TestCase):
         script = __import__('re').sub(r'GOOGLE_ROOTS="[^"]*"', f'GOOGLE_ROOTS="{self.certs.root_sha256}"', script)
         self.script = moddir / 'update.sh'
         self.script.write_text(script)
+        service = (MODULE / 'service.sh').read_text()
+        for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
+                         ('/data/misc/keystore/omk', self.omk),
+                         ('/data/adb/omk_keybox_updater', self.root / 'state')):
+            service = service.replace(old, str(new))
+        self.service = moddir / 'service.sh'
+        self.service.write_text(service)
 
         self.mock('id', 'echo 0')
         self.mock('chown', f'echo "$*" >> "{self.root / "chown.log"}"')
@@ -152,6 +159,72 @@ cp "$file" "$out"''')
     def run_update(self):
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', TMPDIR=str(self.root))
         return subprocess.run(['sh', str(self.script)], env=env, capture_output=True, text=True)
+
+    def run_service(self, checks):
+        """Runs service.sh until it has checked the keybox the given number of times."""
+        self.mock('getprop', 'echo 1')
+        self.mock('sleep', f'''n=$(($(cat "{self.root / 'sleeps'}" 2>/dev/null || echo 0) + 1))
+echo "$n" > "{self.root / 'sleeps'}"
+[ "$n" -lt {checks} ] || kill -TERM "$PPID"''')
+        self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
+[ "$1" = 2000 ] && [ "$2" = -c ] && exec sh -c "$3"''')
+        self.mock('cmd', f'printf "%s\\n" "$@" >> "{self.root / "cmd.log"}"')
+        env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}')
+        subprocess.run(['sh', str(self.service)], env=env, capture_output=True, text=True, timeout=60)
+        log = self.root / 'cmd.log'
+        return log.read_text().splitlines() if log.exists() else []
+
+    def days_later(self, days):
+        self.mock('date', f'''case "$*" in *%Y%m%d%H%M%S*) /usr/bin/date -u -d @{int(time.time()) + days * DAY} +%Y%m%d%H%M%S ;;
+*) exec /usr/bin/date "$@" ;; esac''')
+
+    def test_service_notifies_once_when_keybox_expired(self):
+        self.keybox.write_text(self.certs.keybox(1))
+        self.days_later(2)
+        posted = self.run_service(checks=3)
+        self.assertEqual(posted[:5], ['notification', 'post', '-S', 'bigtext', '-t'])
+        self.assertEqual(posted[5:7], ['Keybox expired', 'omk_keybox_updater'])
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + DAY))
+        self.assertIn(f'expired on {expiry}', posted[7])
+        self.assertEqual(len(posted), 8, posted)
+        self.assertEqual((self.root / 'su.log').read_text().split()[0], '2000')
+
+    def test_service_stays_quiet_while_keybox_is_valid(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        self.days_later(2)
+        self.assertEqual(self.run_service(checks=2), [])
+
+    def test_service_notifies_when_keybox_is_revoked(self):
+        self.keybox.write_text(self.certs.keybox(10, '0xdead01'))
+        self.revoke('dead01')
+        posted = self.run_service(checks=2)
+        self.assertEqual(posted[5], 'Keybox revoked', posted)
+        self.assertIn('Google revoked the OhMyKeymint keybox.', posted[7])
+        self.assertEqual(len(posted), 8, posted)
+
+    def test_service_downloads_revocation_list_once_a_day(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        self.run_service(checks=3)
+        calls = (self.root / 'curl.log').read_text().splitlines()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertTrue(calls[0].startswith('-q '), calls)
+        self.assertIn(STATUS, calls[0])
+
+    def test_service_retries_failed_download_and_keeps_old_list(self):
+        self.keybox.write_text(self.certs.keybox(10, '0xdead01'))
+        state = self.root / 'state'
+        state.mkdir()
+        (state / 'status.json').write_text(json.dumps({'entries': {'dead01': {'status': 'REVOKED'}}}))
+        self.serve(STATUS, 'not the list')
+        posted = self.run_service(checks=2)
+        self.assertEqual(len((self.root / 'curl.log').read_text().splitlines()), 2)
+        self.assertEqual(posted[5], 'Keybox revoked', posted)
+
+    def test_service_stays_quiet_while_ohmykeymint_is_disabled(self):
+        self.keybox.write_text(self.certs.keybox(1))
+        self.days_later(2)
+        (self.omk_module / 'disable').touch()
+        self.assertEqual(self.run_service(checks=1), [])
 
     def test_certinfo_reads_serial_dates_and_state(self):
         _, leaf = self.certs.leaf(30, '0x00ff0001')
@@ -265,8 +338,7 @@ cp "$file" "$out"''')
 
     def test_rejects_expired_candidate(self):
         self.serve(YURIKEY, base64.b64encode(self.certs.keybox(1).encode()))
-        self.mock('date', f'''case "$*" in *%Y%m%d%H%M%S*) /usr/bin/date -u -d @{int(time.time()) + 2 * DAY} +%Y%m%d%H%M%S ;;
-*) exec /usr/bin/date "$@" ;; esac''')
+        self.days_later(2)
         result = self.run_update()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('expired on', result.stdout)

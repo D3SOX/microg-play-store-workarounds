@@ -1,9 +1,11 @@
 #!/system/bin/sh
 
 # Installs the newest valid public keybox into OhMyKeymint. Runs on demand from
-# the module's Action button; nothing runs in the background.
+# the module's Action button. service.sh only notifies.
 
 MODDIR=${0%/*}
+# shellcheck source-path=SCRIPTDIR source=common.sh
+. "$MODDIR/common.sh"
 OMK_MODULE="/data/adb/modules/oh_my_keymint"
 OMK_DIR="/data/misc/keystore/omk"
 KEYBOX="$OMK_DIR/keybox.xml"
@@ -12,7 +14,6 @@ BACKUPS="/data/adb/omk_keybox_updater/backups"
 KEEP_BACKUPS=5
 WAIT_SECONDS=15
 
-STATUS_URL="https://android.googleapis.com/attestation/status"
 SOURCES="yurikey integritybox"
 YURIKEY_URL="https://raw.githubusercontent.com/Yurii0307/yurikey/main/key"
 INTEGRITYBOX_URL="https://github.com/MeowDump/Integrity-Box/releases/download/archive/Megatron"
@@ -28,20 +29,8 @@ fail() {
     exit 1
 }
 
-# YYYYMMDDHHMMSS -> YYYY-MM-DD HH:MM UTC
-when() { echo "$1" | sed 's/^\(....\)\(..\)\(..\)\(..\)\(..\).*/\1-\2-\3 \4:\5 UTC/'; }
 # Shell arithmetic can be 32-bit, so compare the 14-digit times in awk.
 later() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
-
-fetch() {
-    # -q skips ~/.curlrc, so neither it nor proxy variables change the download.
-    if curl -q -fsSL --proto '=https' --noproxy '*' --connect-timeout 15 --max-time 60 \
-        --max-filesize 4194304 -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
-        return 0
-    fi
-    rm -f "$2"
-    return 1
-}
 
 decode_yurikey() {
     tr -d ' \t\r\n' < "$1" | base64 -d > "$2" 2>/dev/null
