@@ -78,9 +78,11 @@ while :; do
             fetched=$today
         fi
         problem=$(problems | head -n 1)
-        if [ -n "$problem" ] && [ "$problem" != "$notified" ]; then
+        if [ "$problem" != "$notified" ]; then
             # shellcheck disable=SC2086 # split into kind and value
-            notify $problem && notified=$problem
+            if [ -z "$problem" ] || notify $problem; then
+                notified=$problem
+            fi
         fi
     fi
     sleep "$INTERVAL"

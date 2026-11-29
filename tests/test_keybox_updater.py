@@ -160,12 +160,18 @@ cp "$file" "$out"''')
         env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', TMPDIR=str(self.root))
         return subprocess.run(['sh', str(self.script)], env=env, capture_output=True, text=True)
 
-    def run_service(self, checks):
-        """Runs service.sh until it has checked the keybox the given number of times."""
+    def run_service(self, checks, keyboxes=()):
+        """Runs service.sh until it has checked the keybox the given number of times.
+
+        keyboxes replace keybox.xml before the second, third, and later checks.
+        """
+        for n, xml in enumerate(keyboxes, 1):
+            (self.root / f'keybox{n}.xml').write_text(xml)
         self.mock('getprop', 'echo 1')
         self.mock('sleep', f'''n=$(($(cat "{self.root / 'sleeps'}" 2>/dev/null || echo 0) + 1))
 echo "$n" > "{self.root / 'sleeps'}"
-[ "$n" -lt {checks} ] || kill -TERM "$PPID"''')
+[ "$n" -lt {checks} ] || kill -TERM "$PPID"
+[ ! -f "{self.root}/keybox$n.xml" ] || cp "{self.root}/keybox$n.xml" "{self.keybox}"''')
         self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
 [ "$1" = 2000 ] && [ "$2" = -c ] && exec sh -c "$3"''')
         self.mock('cmd', f'printf "%s\\n" "$@" >> "{self.root / "cmd.log"}"')
@@ -201,6 +207,13 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertEqual(posted[5], 'Keybox revoked', posted)
         self.assertIn('Google revoked the OhMyKeymint keybox.', posted[7])
         self.assertEqual(len(posted), 8, posted)
+
+    def test_service_notifies_again_when_revoked_keybox_returns(self):
+        revoked = self.certs.keybox(10, '0xdead01')
+        self.keybox.write_text(revoked)
+        self.revoke('dead01')
+        posted = self.run_service(checks=3, keyboxes=(self.certs.keybox(10, '0x2002'), revoked))
+        self.assertEqual(posted.count('Keybox revoked'), 2, posted)
 
     def test_service_downloads_revocation_list_once_a_day(self):
         self.keybox.write_text(self.certs.keybox(10))
