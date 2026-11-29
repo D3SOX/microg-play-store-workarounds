@@ -12,7 +12,7 @@ A tested setup for passing Play Integrity on Android 13+ with microG as the Play
 | [`playstore-base`](modules/playstore-base/README.md) | Makes the real Google Play Store the privileged system app, in place of microG's FakeStore if the ROM has it. Optionally makes a user-installed microG GmsCore a privileged app too. | Yes |
 | [`playstore-xray-privacy-filter`](modules/playstore-xray-privacy-filter/README.md) | Blocks the Play Store's downloads and most of its traffic, but keeps Play Integrity working. | Optional |
 | [`play-provenance-repair`](modules/play-provenance-repair/README.md) | Fixes owned apps that still say they were not installed from Google Play. | Optional |
-| [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint when you tap its Action button. | Optional |
+| [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint when you tap its Action button, and notifies you when the keybox expires or is revoked. | Optional |
 
 Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has the privacy filter, provenance repair, and keybox updater as ready-to-flash ZIPs. `playstore-base` ships as source, because you build it with your own Play Store APK. Google's APK is proprietary, so this repository does not include it.
 
