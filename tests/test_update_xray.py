@@ -89,6 +89,14 @@ esac
         self.assertEqual(self.run_update('v99.1.2').returncode, 0)
         self.assertEqual((self.prop('version'), self.prop('versionCode')), (version, code))
 
+    def test_bumps_version_after_other_metadata_changes(self):
+        prop = self.module / 'module.prop'
+        prop.write_text(prop.read_text().replace('description=', 'description=New. '))
+        git(self.root, 'commit', '-qam', 'describe')
+        code = int(self.prop('versionCode'))
+        self.assertEqual(self.run_update('v99.1.2').returncode, 0)
+        self.assertEqual(int(self.prop('versionCode')), code + 1)
+
     def test_changes_nothing_when_current_or_older(self):
         for latest in (self.pinned['XRAY_VERSION'], 'v1.0.0'):
             result = self.run_update(latest)

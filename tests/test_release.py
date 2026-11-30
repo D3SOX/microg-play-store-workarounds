@@ -52,7 +52,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn('updateJson=', (ROOT / 'modules/playstore-base/module-src/module.prop').read_text())
 
     def test_rejects_inconsistent_metadata(self):
-        for key, value in (('version', 'v1.2'), ('versionCode', 'x'),
+        for key, value in (('version', 'v1.2'), ('versionCode', 'x'), ('versionCode', '07'),
                            ('updateJson', 'https://example.com/releases/latest/download/other.json')):
             with self.subTest(key=key):
                 shutil.copy(ROOT / 'modules/play-provenance-repair/module.prop',

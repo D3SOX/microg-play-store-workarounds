@@ -38,7 +38,7 @@ for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-up
   VERSION=$(sed -n 's/^version=//p' "$MODDIR/module.prop")
   VERSION_CODE=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop")
   UPDATE_JSON=$(sed -n 's/^updateJson=//p' "$MODDIR/module.prop")
-  [[ "$ID" =~ ^[a-zA-Z0-9_]+$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ && "$VERSION_CODE" =~ ^[0-9]+$ &&
+  [[ "$ID" =~ ^[a-zA-Z0-9_]+$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ && "$VERSION_CODE" =~ ^[1-9][0-9]*$ &&
     "$UPDATE_JSON" == */releases/latest/download/"$ID".json ]] || {
     echo "Invalid module metadata: $MODULE" >&2
     exit 1

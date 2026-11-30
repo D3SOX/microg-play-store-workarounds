@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -96,10 +97,12 @@ esac''')
         self.assertEqual(len((self.root / 'starts').read_text().split()), 9)
 
     def test_watchdog_leaves_running_xray_alone(self):
+        # A copy of bash waits in its read builtin, so /proc/PID/exe stays the
+        # copy. Multi-call binaries such as coreutils refuse to run renamed.
         xray = self.moddir / 'bin/xray'
-        xray.write_bytes(Path('/usr/bin/sleep').read_bytes())
+        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
         xray.chmod(0o755)
-        running = subprocess.Popen([str(xray), '60'])
+        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
         self.addCleanup(running.wait)
         self.addCleanup(running.kill)
         (self.root / 'xray.pid').write_text(f'{running.pid}\n')

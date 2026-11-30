@@ -40,8 +40,13 @@ jobs:
         run: |
           BRANCH="update-xray-$VERSION"
           if gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" >/dev/null 2>&1; then
-            echo "$BRANCH already exists."
-            exit 0
+            # An open or closed PR means this update was already proposed.
+            if [ -n "$(gh pr list --head "$BRANCH" --state all --json number -q '.[].number')" ]; then
+              echo "A pull request for $BRANCH already exists."
+              exit 0
+            fi
+            # A failed earlier run left the branch without a PR, so start over.
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH"
           fi
           TITLE="chore(playstore-xray-privacy-filter): update Xray-core to $VERSION"
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$GITHUB_SHA" >/dev/null
@@ -61,5 +66,6 @@ jobs:
               }}
             }' | gh api graphql --input - >/dev/null
 
-          gh pr create --head "$BRANCH" --title "$TITLE" --body "Pins [Xray-core $VERSION](https://github.com/XTLS/Xray-core/releases/tag/$VERSION). The SHA-256 of \`Xray-android-arm64-v8a.zip\` matches the digest GitHub lists for the asset."
+          # Open the PR last, so that a PR means every earlier step succeeded.
           gh workflow run checks.yml --ref "$BRANCH"
+          gh pr create --head "$BRANCH" --title "$TITLE" --body "Pins [Xray-core $VERSION](https://github.com/XTLS/Xray-core/releases/tag/$VERSION). The SHA-256 of \`Xray-android-arm64-v8a.zip\` matches the digest GitHub lists for the asset."
