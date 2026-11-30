@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time, so that a run cannot delete the branch of another run's PR.
+concurrency:
+  group: update-xray
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest

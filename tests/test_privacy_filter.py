@@ -90,8 +90,9 @@ esac''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.watch_delays(), [30, 60, 120, 240, 480, 960, 1920, 3600, 3600])
         self.assertEqual(self.bootlog().count('is not running; restarting'), 8)
+        starts = self.root / 'starts'
         for _ in range(100):
-            if len((self.root / 'starts').read_text().split()) == 9:
+            if starts.exists() and len(starts.read_text().split()) == 9:
                 break
             time.sleep(0.05)
         self.assertEqual(len((self.root / 'starts').read_text().split()), 9)
