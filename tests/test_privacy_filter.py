@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,7 +27,14 @@ class PrivacyFilterTests(unittest.TestCase):
                              ('/data/system/packages.list', self.root / 'packages.list')):
                 script = script.replace(old, str(new))
             (self.moddir / name).write_text(script)
-        (self.root / 'bashenv').write_text('sleep() { :; }\n')
+        # Boot waits return at once. The watchdog's waits (30 seconds and
+        # longer) are recorded, and the one after watch_limit ends its loop.
+        (self.root / 'bashenv').write_text(f'''sleep() {{
+  [ "$1" -lt 30 ] && return 0
+  echo "$1" >> "{self.root / 'watch'}"
+  [ "$(wc -l < "{self.root / 'watch'}")" -le "$(cat "{self.root / 'watch_limit'}" 2>/dev/null || echo 0)" ]
+}}
+''')
         self.env = dict(os.environ, BASH_ENV=str(self.root / 'bashenv'),
                         PATH=f'{self.bin}:{os.environ["PATH"]}')
         self.mock(self.moddir / 'bin/xray', 'exit 0')
@@ -71,6 +79,39 @@ esac''')
             self.assertIn(rule + '\n', rules)
         self.assertIn('Play Store traffic stays blocked', self.bootlog())
         self.assertIn('rules installed', self.bootlog())
+
+    def watch_delays(self):
+        return [int(n) for n in (self.root / 'watch').read_text().split()]
+
+    def test_restarts_xray_with_growing_delays(self):
+        self.mock(self.moddir / 'bin/xray', f'echo started >> "{self.root / "starts"}"')
+        (self.root / 'watch_limit').write_text('8')
+        result = self.run_script('service.sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.watch_delays(), [30, 60, 120, 240, 480, 960, 1920, 3600, 3600])
+        self.assertEqual(self.bootlog().count('is not running; restarting'), 8)
+        starts = self.root / 'starts'
+        for _ in range(100):
+            if starts.exists() and len(starts.read_text().split()) == 9:
+                break
+            time.sleep(0.05)
+        self.assertEqual(len((self.root / 'starts').read_text().split()), 9)
+
+    def test_watchdog_leaves_running_xray_alone(self):
+        # A copy of bash waits in its read builtin, so /proc/PID/exe stays the
+        # copy. Multi-call binaries such as coreutils refuse to run renamed.
+        xray = self.moddir / 'bin/xray'
+        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
+        xray.chmod(0o755)
+        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        (self.root / 'xray.pid').write_text(f'{running.pid}\n')
+        (self.root / 'watch_limit').write_text('3')
+        self.run_script('service.sh')
+        self.assertEqual(self.watch_delays(), [30, 30, 30, 30])
+        self.assertIn(f'xray already running pid={running.pid}', self.bootlog())
+        self.assertNotIn('restarting', self.bootlog())
 
     def test_rules_precede_xray_start(self):
         self.mock(self.moddir / 'bin/xray', f'cp "{self.root / "rules"}" "{self.root / "rules_at_start"}"')

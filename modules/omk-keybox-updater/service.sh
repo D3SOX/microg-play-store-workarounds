@@ -1,7 +1,8 @@
 #!/system/bin/sh
 
 # Posts a notification when OhMyKeymint's keybox has expired or Google has
-# revoked it. Downloads Google's revocation list once a day and changes nothing.
+# revoked it, and when the Play Integrity Fork profile is about to expire.
+# Downloads Google's revocation list once a day and changes nothing.
 
 MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
@@ -10,6 +11,10 @@ OMK_MODULE="/data/adb/modules/oh_my_keymint"
 KEYBOX="/data/misc/keystore/omk/keybox.xml"
 STATE="/data/adb/omk_keybox_updater"
 STATUS="$STATE/status.json"
+PIF_MODULE="/data/adb/modules/playintegrityfix"
+PIF_PROFILE="$PIF_MODULE/custom.pif.prop"
+# Warn this many days before the profile's estimated expiry.
+PIF_WARN_DAYS=3
 # sleep stops while the phone is suspended, so wake often and go by the clock.
 INTERVAL=300
 
@@ -46,21 +51,50 @@ problems() {
         END { if (first != "") print "expired", first }'
 }
 
-active() {
-    for module in "$MODDIR" "$OMK_MODULE"; do
-        [ -d "$module" ] && [ ! -e "$module/disable" ] && [ ! -e "$module/remove" ] || return 1
-    done
+# Prints "expiring <date>" or "expired <date>" when the Play Integrity Fork
+# profile is within PIF_WARN_DAYS of the estimated expiry that autopif4.sh
+# writes into it, or past it.
+profile_problem() {
+    expiry=$(sed -n 's/^# Estimated Expiry: \([0-9]\{4\}\)-\([0-9][0-9]\)-\([0-9][0-9]\)[[:space:]]*$/\1\2\3/p' \
+        "$PIF_PROFILE" 2>/dev/null | tail -n 1)
+    [ -n "$expiry" ] || return 0
+    today=$(date -u +%Y%m%d)
+    # Shell arithmetic can be 32-bit, so add the seconds in awk.
+    soon=$(awk -v now="$(date +%s)" -v days="$PIF_WARN_DAYS" 'BEGIN { printf "%d", now + days * 86400 }')
+    soon=$(date -u -d "@$soon" +%Y%m%d)
+    date=$(echo "$expiry" | sed 's/^\(....\)\(..\)/\1-\2-/')
+    if [ "$today" -gt "$expiry" ]; then
+        echo "expired $date"
+    elif [ "$soon" -ge "$expiry" ]; then
+        echo "expiring $date"
+    fi
 }
 
-notify() {
+enabled() {
+    [ -d "$1" ] && [ ! -e "$1/disable" ] && [ ! -e "$1/remove" ]
+}
+
+# Android accepts the command from root but shows nothing, so post as shell.
+post() {
+    su 2000 -c "cmd notification post -S bigtext -t '$2' $1 '$3'" > /dev/null 2>&1
+}
+
+notify_keybox() {
     case "$1" in
         revoked) title="Keybox revoked" text="Google revoked the OhMyKeymint keybox." ;;
         *) title="Keybox expired" text="The OhMyKeymint keybox expired on $(when "$2")." ;;
     esac
-    text="$text Tap the Action button of OhMyKeymint Keybox Updater in your root manager to install a newer one."
-    post="cmd notification post -S bigtext -t '$title' omk_keybox_updater '$text'"
-    # Android accepts the command from root but shows nothing, so post as shell.
-    su 2000 -c "$post" > /dev/null 2>&1
+    post omk_keybox_updater "$title" \
+        "$text Tap the Action button of OhMyKeymint Keybox Updater in your root manager to install a newer one."
+}
+
+notify_profile() {
+    case "$1" in
+        expired) title="Play Integrity profile expired" text="The Play Integrity Fork profile expired on $2." ;;
+        *) title="Play Integrity profile expires soon" text="The Play Integrity Fork profile expires on $2." ;;
+    esac
+    post omk_keybox_updater_pif "$title" \
+        "$text The date is an estimate. Tap the Action button of Play Integrity Fork in your root manager to generate a new profile."
 }
 
 until [ "$(getprop sys.boot_completed)" = 1 ]; do
@@ -71,8 +105,9 @@ done
 # Notify once per problem, and again after each reboot while it lasts.
 fetched=""
 notified=""
+profile_notified=""
 while :; do
-    if active; then
+    if enabled "$MODDIR" && enabled "$OMK_MODULE"; then
         today=$(date -u +%Y%m%d)
         if [ "$today" != "$fetched" ] && refresh; then
             fetched=$today
@@ -80,8 +115,17 @@ while :; do
         problem=$(problems | head -n 1)
         if [ "$problem" != "$notified" ]; then
             # shellcheck disable=SC2086 # split into kind and value
-            if [ -z "$problem" ] || notify $problem; then
+            if [ -z "$problem" ] || notify_keybox $problem; then
                 notified=$problem
+            fi
+        fi
+    fi
+    if enabled "$MODDIR" && enabled "$PIF_MODULE"; then
+        problem=$(profile_problem)
+        if [ "$problem" != "$profile_notified" ]; then
+            # shellcheck disable=SC2086 # split into kind and date
+            if [ -z "$problem" ] || notify_profile $problem; then
+                profile_notified=$problem
             fi
         fi
     fi

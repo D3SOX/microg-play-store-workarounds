@@ -110,7 +110,10 @@ class KeyboxUpdaterTests(unittest.TestCase):
         self.script = moddir / 'update.sh'
         self.script.write_text(script)
         service = (MODULE / 'service.sh').read_text()
+        self.pif_module = self.root / 'pif_module'
+        self.pif_module.mkdir()
         for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
+                         ('/data/adb/modules/playintegrityfix', self.pif_module),
                          ('/data/misc/keystore/omk', self.omk),
                          ('/data/adb/omk_keybox_updater', self.root / 'state')):
             service = service.replace(old, str(new))
@@ -237,6 +240,53 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.keybox.write_text(self.certs.keybox(1))
         self.days_later(2)
         (self.omk_module / 'disable').touch()
+        self.assertEqual(self.run_service(checks=1), [])
+
+    def profile(self, days):
+        """Writes a Play Integrity Fork profile that expires in the given number of days."""
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + days * DAY))
+        (self.pif_module / 'custom.pif.prop').write_text(
+            f'FINGERPRINT=google/husky_beta/husky:17/X/1:user/release-keys\n\n'
+            f'# Canary Released: 2026-11-04\n# Estimated Expiry: {expiry}\n')
+        return expiry
+
+    def test_service_warns_before_profile_expires(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        expiry = self.profile(2)
+        posted = self.run_service(checks=2)
+        self.assertEqual(posted[5:7], ['Play Integrity profile expires soon', 'omk_keybox_updater_pif'], posted)
+        self.assertIn(f'expires on {expiry}.', posted[7])
+        self.assertIn('Action button of Play Integrity Fork', posted[7])
+        self.assertEqual(len(posted), 8, posted)
+
+    def test_service_notifies_when_profile_expired(self):
+        expiry = self.profile(-1)
+        posted = self.run_service(checks=1)
+        self.assertEqual(posted[5], 'Play Integrity profile expired', posted)
+        self.assertIn(f'expired on {expiry}.', posted[7])
+
+    def test_service_warns_about_profile_without_ohmykeymint(self):
+        self.profile(-1)
+        (self.omk_module / 'disable').touch()
+        self.assertEqual(self.run_service(checks=1)[5], 'Play Integrity profile expired')
+
+    def test_service_notifies_about_keybox_and_profile_separately(self):
+        self.keybox.write_text(self.certs.keybox(10, '0xdead01'))
+        self.revoke('dead01')
+        self.profile(1)
+        posted = self.run_service(checks=2)
+        self.assertEqual([posted[i] for i in (5, 13)], ['Keybox revoked', 'Play Integrity profile expires soon'])
+        self.assertEqual(len(posted), 16, posted)
+
+    def test_service_stays_quiet_about_current_or_unknown_profile(self):
+        self.profile(10)
+        self.assertEqual(self.run_service(checks=1), [])
+        (self.pif_module / 'custom.pif.prop').write_text('# Estimated Expiry: Unknown\n')
+        self.assertEqual(self.run_service(checks=1), [])
+
+    def test_service_ignores_profile_while_play_integrity_fork_is_disabled(self):
+        self.profile(-1)
+        (self.pif_module / 'disable').touch()
         self.assertEqual(self.run_service(checks=1), [])
 
     def test_certinfo_reads_serial_dates_and_state(self):

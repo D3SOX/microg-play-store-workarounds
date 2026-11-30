@@ -20,7 +20,7 @@ At the start of `service.sh`, before Xray starts and before the Play Store can r
 - DNS (UDP port 53) goes to the local Xray DNS listener on `127.0.0.1:10853`.
 - Everything else is rejected, including QUIC and other UDP, ICMP, and all IPv6.
 
-Once PackageManager is up, the module checks the UID again and also blocks the new UID if it changed. If Xray fails to start, the Play Store has no network access at all.
+Once PackageManager is up, the module checks the UID again and also blocks the new UID if it changed. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
 
 Xray lets TLS connections through to these hosts and drops all other Play Store TCP traffic:
 
@@ -105,6 +105,7 @@ These boot log messages point to a problem:
 | Message | Meaning |
 |---|---|
 | `xray did not listen on 127.0.0.1:12345; Play Store traffic stays blocked` | Xray did not start, so the Play Store has no network access and Integrity checks fail. Reinstall the module to restore the Xray binary. |
+| `xray pid=... is not running; restarting` | Xray exited, and the module started it again. If this repeats, reinstall the module to restore the Xray binary. |
 | `ERROR failed: ...` and `filtering is incomplete` | A firewall command failed, and some Play Store traffic may not be filtered. The log shows the failing command. |
 | `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store for the main user. |
 | `could not query Play Store DownloadService` | The module could not tell whether `DownloadService` is enabled and left it unchanged. |
