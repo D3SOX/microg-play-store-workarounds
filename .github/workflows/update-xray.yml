@@ -1,0 +1,65 @@
+name: Update Xray-core
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      # Pull requests opened with GITHUB_TOKEN start no workflows, so start the
+      # checks on the new branch by hand.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Tags tell whether the module version changed since the last release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Pin the latest release
+        id: update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(./scripts/update-xray.sh)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Open a pull request
+        if: steps.update.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.update.outputs.version }}
+        run: |
+          BRANCH="update-xray-$VERSION"
+          if gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" >/dev/null 2>&1; then
+            echo "$BRANCH already exists."
+            exit 0
+          fi
+          TITLE="chore(playstore-xray-privacy-filter): update Xray-core to $VERSION"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$GITHUB_SHA" >/dev/null
+
+          # Commit through the API, so that GitHub signs the commit.
+          git diff --name-only | while read -r FILE; do
+            jq -n --arg path "$FILE" --arg contents "$(base64 -w0 "$FILE")" '{path: $path, contents: $contents}'
+          done | jq -s . > "$RUNNER_TEMP/additions.json"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg head "$GITHUB_SHA" \
+            --arg title "$TITLE" --slurpfile additions "$RUNNER_TEMP/additions.json" '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {
+                branch: {repositoryNameWithOwner: $repo, branchName: $branch},
+                expectedHeadOid: $head,
+                message: {headline: $title},
+                fileChanges: {additions: $additions[0]}
+              }}
+            }' | gh api graphql --input - >/dev/null
+
+          gh pr create --head "$BRANCH" --title "$TITLE" --body "Pins [Xray-core $VERSION](https://github.com/XTLS/Xray-core/releases/tag/$VERSION). The SHA-256 of \`Xray-android-arm64-v8a.zip\` matches the digest GitHub lists for the asset."
+          gh workflow run checks.yml --ref "$BRANCH"
