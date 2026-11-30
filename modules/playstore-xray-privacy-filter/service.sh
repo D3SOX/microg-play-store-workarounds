@@ -17,6 +17,10 @@ CHAIN="playstore_xray"
 DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
 DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
 
+# How often to check that Xray still runs, and the longest wait after restarts.
+WATCH_SECONDS=30
+WATCH_MAX_SECONDS=3600
+
 mkdir -p "$STATE"
 : > "$BOOTLOG"
 rm -f "$OLD_PIDFILE"
@@ -68,6 +72,13 @@ package_manager_uid() {
     esac
 }
 
+start_xray() {
+    "$XRAY" run -c "$CONFIG" >/dev/null 2>&1 &
+    XRAY_PID=$!
+    echo "$XRAY_PID" > "$PIDFILE"
+    log "started xray pid=$XRAY_PID"
+}
+
 log "starting"
 
 setup_chain iptables filter
@@ -96,10 +107,7 @@ if [ -f "$PIDFILE" ]; then
 fi
 
 if [ ! -f "$PIDFILE" ]; then
-    "$XRAY" run -c "$CONFIG" >/dev/null 2>&1 &
-    XRAY_PID=$!
-    echo "$XRAY_PID" > "$PIDFILE"
-    log "started xray pid=$XRAY_PID"
+    start_xray
 fi
 
 I=0
@@ -181,3 +189,20 @@ if [ "$(getprop sys.boot_completed)" = "1" ]; then
 else
     log "WARNING boot completion not observed; device-idle whitelist unchanged"
 fi
+
+# The rules send all Play Store traffic to Xray, so without Xray the Play Store,
+# and Play Integrity with it, has no network until the next reboot. Restart
+# Xray when it exits, waiting twice as long after each restart that does not
+# last, so a broken binary does not fill the log.
+DELAY="$WATCH_SECONDS"
+while sleep "$DELAY"; do
+    PID="$(cat "$PIDFILE" 2>/dev/null)"
+    if [ -n "$PID" ] && [ "$(readlink "/proc/$PID/exe" 2>/dev/null)" = "$XRAY" ]; then
+        DELAY="$WATCH_SECONDS"
+        continue
+    fi
+    log "xray pid=${PID:-none} is not running; restarting"
+    start_xray
+    DELAY=$((DELAY * 2))
+    [ "$DELAY" -le "$WATCH_MAX_SECONDS" ] || DELAY="$WATCH_MAX_SECONDS"
+done
