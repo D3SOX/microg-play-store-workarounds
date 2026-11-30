@@ -33,15 +33,21 @@ jobs:
           persist-credentials: false
 
       - name: Build release archives
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: ./scripts/build-release.sh
 
+      # Root managers show changelog.md, which each module's update JSON links,
+      # as the update's changelog.
       - name: Create or update GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.zip --clobber
+            gh release view "$TAG" --json body -q .body > dist/changelog.md
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/*.zip --verify-tag --title "$TAG" --generate-notes
+            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" -q .body > dist/changelog.md
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file dist/changelog.md
           fi

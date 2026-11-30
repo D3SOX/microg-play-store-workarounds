@@ -4,3 +4,4 @@ version=1.6
 versionCode=7
 author=D3SOX (AI-Assisted)
 description=Root-only per-UID default-deny network filter for Google Play Store while preserving the tested Play Integrity path. No Android VPN required.
+updateJson=https://github.com/D3SOX/microg-play-store-workarounds/releases/latest/download/playstore_xray_privacy_filter.json

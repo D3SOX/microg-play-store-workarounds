@@ -20,22 +20,40 @@ cp -a "$ROOT/modules/playstore-base/." "$TMP/playstore_base_module_source/"
     -x "${EXCLUDE[@]/#/playstore_base_module_source/}"
 )
 
+# With RELEASE_TAG and GITHUB_REPOSITORY set, also write the update JSON that
+# each module's updateJson points at, for root managers to offer updates.
+RELEASE_URL=""
+if [[ -n "${RELEASE_TAG:-}" ]]; then
+  [[ "$RELEASE_TAG" =~ ^v[0-9.]+$ && "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
+    echo "Invalid RELEASE_TAG or GITHUB_REPOSITORY" >&2
+    exit 1
+  }
+  RELEASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+fi
+
 # Module metadata is the source of truth for archive names.
 for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-updater; do
   MODDIR="$ROOT/modules/$MODULE"
   ID=$(sed -n 's/^id=//p' "$MODDIR/module.prop")
   VERSION=$(sed -n 's/^version=//p' "$MODDIR/module.prop")
-  VERSION="${VERSION#v}"
-  [[ "$ID" =~ ^[a-zA-Z0-9_]+$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || {
+  VERSION_CODE=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop")
+  UPDATE_JSON=$(sed -n 's/^updateJson=//p' "$MODDIR/module.prop")
+  [[ "$ID" =~ ^[a-zA-Z0-9_]+$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ && "$VERSION_CODE" =~ ^[0-9]+$ &&
+    "$UPDATE_JSON" == */releases/latest/download/"$ID".json ]] || {
     echo "Invalid module metadata: $MODULE" >&2
     exit 1
   }
   SUFFIX=""
   [[ "$MODULE" != playstore-xray-privacy-filter ]] || SUFFIX="-arm64"
+  ARCHIVE="${ID}-v${VERSION}${SUFFIX}.zip"
   (
     cd "$MODDIR"
-    zip -qr "$DIST/${ID}-v${VERSION}${SUFFIX}.zip" . -x "${EXCLUDE[@]}"
+    zip -qr "$DIST/$ARCHIVE" . -x "${EXCLUDE[@]}"
   )
+  if [[ -n "$RELEASE_URL" ]]; then
+    printf '{\n  "version": "%s",\n  "versionCode": %s,\n  "zipUrl": "%s",\n  "changelog": "%s"\n}\n' \
+      "$VERSION" "$VERSION_CODE" "$RELEASE_URL/$ARCHIVE" "$RELEASE_URL/changelog.md" > "$DIST/$ID.json"
+  fi
 done
 
 # Print hashes for the build log without creating separate checksum assets.
