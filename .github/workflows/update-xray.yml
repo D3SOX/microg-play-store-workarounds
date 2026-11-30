@@ -40,8 +40,10 @@ jobs:
         run: |
           BRANCH="update-xray-$VERSION"
           if gh api "repos/$GITHUB_REPOSITORY/branches/$BRANCH" >/dev/null 2>&1; then
-            # An open or closed PR means this update was already proposed.
-            if [ -n "$(gh pr list --head "$BRANCH" --state all --json number -q '.[].number')" ]; then
+            # An open or closed PR means this update was already proposed. A
+            # failed lookup stops the run instead of deleting the branch.
+            PRS=$(gh pr list --head "$BRANCH" --state all --json number -q '.[].number')
+            if [ -n "$PRS" ]; then
               echo "A pull request for $BRANCH already exists."
               exit 0
             fi
