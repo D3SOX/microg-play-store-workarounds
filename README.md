@@ -12,7 +12,7 @@ A tested setup for passing Play Integrity on Android 13+ with microG as the Play
 | [`playstore-base`](modules/playstore-base/README.md) | Makes the real Google Play Store the privileged system app, in place of microG's FakeStore if the ROM has it. Optionally makes a user-installed microG GmsCore a privileged app too. | Yes |
 | [`playstore-xray-privacy-filter`](modules/playstore-xray-privacy-filter/README.md) | Blocks the Play Store's downloads and most of its traffic, but keeps Play Integrity working. | Optional |
 | [`play-provenance-repair`](modules/play-provenance-repair/README.md) | Fixes owned apps that still say they were not installed from Google Play. | Optional |
-| [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint when you tap its Action button, and notifies you when the keybox expires or is revoked. | Optional |
+| [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint when you tap its Action button, and notifies you when the keybox expires or is revoked, or when the Play Integrity Fork profile is about to expire. | Optional |
 
 Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has the privacy filter, provenance repair, and keybox updater as ready-to-flash ZIPs. `playstore-base` ships as source, because you build it with your own Play Store APK. Google's APK is proprietary, so this repository does not include it.
 
@@ -141,7 +141,7 @@ On APatch or KernelSU, install a Zygisk implementation that your integrity modul
 
 On Android 13+, `MEETS_DEVICE_INTEGRITY` needs three things:
 
-1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile in `custom.pif.prop`. The tested profile set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2026-12-16 for the tested one). Generate a new one after that date.
+1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile in `custom.pif.prop`. The tested profile set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2026-12-16 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before.
 2. A keystore module. The reference device used [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) [1.2.6-9069c6c](https://github.com/qwq233/OhMyKeymint/releases/tag/1.2.6-9069c6c). Follow its [configuration guide](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md), then check two settings:
    - `/data/misc/keystore/omk/injector.toml` must target `com.google.android.gms`, `com.google.android.gsf`, and `com.android.vending`.
    - `os_patchlevel`, `vendor_patchlevel`, and `boot_patchlevel` in `/data/misc/keystore/omk/config.toml` must match the patch level of your Play Integrity Fork profile (`2026-11-05` in the tested profile). Without the profile and matching patch levels, OhMyKeymint returned only `MEETS_BASIC_INTEGRITY`.

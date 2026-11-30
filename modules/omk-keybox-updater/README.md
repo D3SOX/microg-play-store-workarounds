@@ -20,6 +20,8 @@ After boot, the module checks the current keybox in the background and posts a n
 
 To check for revocation, the module downloads Google's revocation list after boot and then once a day, retrying when the download fails. It keeps the last list in `/data/adb/omk_keybox_updater/`. The background check never changes the keybox; you still update it yourself.
 
+If [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) is enabled, the module also reads the estimated expiry that `autopif4.sh` writes into `custom.pif.prop`. It posts a notification three days before that date and another one once the date has passed. Tap Play Integrity Fork's Action button to generate a new profile. The date is an estimate, so the profile can stop working earlier or later. This check works without OhMyKeymint and changes nothing.
+
 ## What it does
 
 1. Downloads Google's revocation list from `android.googleapis.com/attestation/status`. Without it, the module changes nothing.
