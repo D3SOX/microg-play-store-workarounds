@@ -5,21 +5,21 @@ import vm from 'node:vm';
 const html = readFileSync(new URL('../modules/play-provenance-repair/webroot/index.html', import.meta.url), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-function harness(exec) {
+function harness(exec, { ksu, now = Date.now } = {}) {
   const elements = new Map();
   const document = {
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, {
-        textContent: '', style: {}, classList: { add() {}, remove() {} },
+        textContent: '', value: '', style: {}, classList: { add() {}, remove() {} },
       });
       return elements.get(id);
     },
   };
-  const context = vm.createContext({ document, window: {}, confirm: () => true,
-    setInterval: () => 1, clearInterval() {}, Date, console });
+  const context = vm.createContext({ document, window: { ksu }, ksu, confirm: () => true,
+    setInterval: () => 1, clearInterval() {}, Date: { now }, console });
   const end = script.indexOf('  let searchTimer;');
   vm.runInContext(script.slice(0, end) + `
-    globalThis.api = { runLongBackend, repairSelected, statusFor,
+    globalThis.api = { runLongBackend, repairSelected, statusFor, loadApps, apps: () => apps,
       configure(mock) { exec = mock; sleep = async () => {}; allowPaint = async () => {};
         selected = { pkg: 'com.example.app', info: {} }; }
     };
@@ -85,4 +85,30 @@ test('missing provenance is unknown; explicit null is known unattributed', () =>
   expect(api.statusFor({})[0]).toBe('Metadata unavailable');
   expect(api.statusFor({ installerPackageName: 'null', initiatingPackageName: 'null' })[0])
     .toBe('Not Play-attributed');
+});
+
+test('waits for the manager app cache that a cold shortcut launch fills late', async () => {
+  let calls = 0;
+  const ksu = {
+    listPackages: () => JSON.stringify(++calls < 3 ? [] : ['com.example.app']),
+    getPackagesInfo: names => JSON.stringify(JSON.parse(names).map(packageName => ({ packageName, appLabel: 'Example' }))),
+  };
+  const { api, element } = harness(async () => { throw new Error('unexpected exec'); }, { ksu });
+  await api.loadApps();
+  expect(calls).toBe(3);
+  expect(api.apps().map(a => a.appLabel)).toEqual(['Example']);
+  expect(element('loadState').textContent).toBe('1 user apps loaded. Search is local and instant.');
+});
+
+test('falls back to pm when the manager app cache stays empty', async () => {
+  let time = 0;
+  const ksu = { listPackages: () => '[]', getPackagesInfo: () => '[]' };
+  const { api, element } = harness(async command => {
+    time = 0;
+    expect(command).toStartWith('pm list packages -3');
+    return reply('com.example.app\n');
+  }, { ksu, now: () => (time += 1000) });
+  await api.loadApps();
+  expect(api.apps().map(a => a.packageName)).toEqual(['com.example.app']);
+  expect(element('loadState').textContent).toStartWith('1 user packages loaded.');
 });

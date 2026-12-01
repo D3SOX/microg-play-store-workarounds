@@ -487,11 +487,25 @@
     });
   }
 
+  // KernelSU Next and APatch answer listPackages() from the manager's in-memory
+  // app cache. When the WebUI opens from a shortcut, the manager starts cold and
+  // fills that cache in the background, so the list is empty at first.
+  async function managerPackageNames() {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      const names = JSON.parse(ksu.listPackages('user'));
+      if (names.length || Date.now() >= deadline) return names;
+      await sleep(250);
+    }
+  }
+
   async function loadApps() {
     const state = $('loadState');
     try {
-      if (window.ksu && typeof ksu.listPackages === 'function' && typeof ksu.getPackagesInfo === 'function') {
-        const names = JSON.parse(ksu.listPackages('user'));
+      const names = window.ksu && typeof ksu.listPackages === 'function' && typeof ksu.getPackagesInfo === 'function'
+        ? await managerPackageNames()
+        : [];
+      if (names.length) {
         const info = [];
         for (let i = 0; i < names.length; i += 100) {
           const chunk = names.slice(i, i + 100);
@@ -504,7 +518,7 @@
         const r = await exec("pm list packages -3 --user 0 | sed 's/^package://' | sort");
         if (r.errno !== 0) throw new Error(r.stderr || 'pm list packages failed');
         apps = r.stdout.split(/\r?\n/).filter(Boolean).map(packageName => ({ packageName, appLabel: packageName }));
-        state.textContent = `${apps.length} user packages loaded. Label lookup is unavailable in this manager build.`;
+        state.textContent = `${apps.length} user packages loaded. App names are unavailable, so search by package name.`;
       }
       renderResults($('search').value);
     } catch (e) {
