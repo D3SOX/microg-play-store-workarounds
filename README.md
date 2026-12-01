@@ -29,35 +29,42 @@ The guide works with two ways of getting microG onto a ROM. The setup steps say 
 | `com.android.vending` before setup | FakeStore, a system app from the ROM | microG Companion as a normal app, or nothing |
 | What `playstore-base` does | Replaces FakeStore with the Play Store | You uninstall Companion, and the module adds the Play Store as a new system app |
 | Signature spoofing | Built into the ROM | Built into official LineageOS, for microG-signed GmsCore only |
-| Signing-key workaround such as CorePatch | May be needed, because FakeStore and the Play Store have different keys | Not needed, because no app is replaced by one with a different key |
+| Signing-key workaround such as [CorePatch](https://github.com/LSPosed/CorePatch) | May be needed, because FakeStore and the Play Store have different keys | Not needed, because no app is replaced by one with a different key |
 
 GmsCore has to be a privileged app because Play Integrity runs in microG's DroidGuard process, which belongs to GmsCore. As a normal app, DroidGuard runs in a restricted SELinux domain, and the reference device got only `MEETS_BASIC_INTEGRITY`. See [microG as a privileged app](modules/playstore-base/README.md#microg-as-a-privileged-app).
 
 ## Tested setups
 
-Both setups ran on the same Pixel 8 Pro with these components:
+Both setups ran on the same Pixel 8 Pro. It runs these components:
 
-```text
-APatch, with Hybrid Mount as the metamodule
-ReZygisk and Zygisk Assistant
-Play Integrity Fork v19 with a current Pixel 8 Pro profile
-OhMyKeymint 1.2.6
-Public Yurikey68 keybox
-Google Play Store 54.1.11-34
-microG 0.3.18
-```
+- [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next) 3.4.2 in LKM mode
+- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [susfs4ksu module](https://github.com/sidex15/susfs4ksu-module) 2.3.0
+- [Hybrid Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount) 6.2.6 as the metamodule
+- [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) 2.4
+- [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) v19 with a current Pixel 8 Pro profile
+- [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) 1.3.0
+- Public keybox from [Integrity-Box](https://github.com/MeowDump/Integrity-Box)
+- Google Play Store 54.1.11-34
+- [microG](https://github.com/microg/GmsCore) 0.3.18
 
 Other root managers, Zygisk implementations, and keystore modules may work. Use current releases and follow their upstream documentation rather than copying this list.
 
 ### Official LineageOS
 
-Tested on 2026-11-16 with Android 17 (SDK 37), official LineageOS 24, and microG installed as normal apps. `playstore-base` 1.4 was built with the Play Store and GmsCore APKs. CorePatch was still installed in Vector, but nothing in this setup needs it.
+Tested on 2026-12-01 with Android 17 (SDK 37), official LineageOS 24, and microG installed as normal apps. `playstore-base` 1.4 was built with the Play Store and GmsCore APKs. [CorePatch](https://github.com/LSPosed/CorePatch) was still installed in [Vector](https://github.com/JingMatrix/Vector), but nothing in this setup needs it. [Play Integrity API Checker](https://play.google.com/store/apps/details?id=gr.nikolasspyr.integritycheck) returned these verdicts with the privacy filter enabled:
 
-[Play Integrity API Checker](https://play.google.com/store/apps/details?id=gr.nikolasspyr.integritycheck) returned `MEETS_BASIC_INTEGRITY`, `MEETS_DEVICE_INTEGRITY`, and `MEETS_STRONG_INTEGRITY` with the privacy filter enabled. Before GmsCore was a privileged app, it returned only `MEETS_BASIC_INTEGRITY`. The app and licensing verdicts were not recorded.
+```text
+deviceRecognitionVerdict  MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY
+appRecognitionVerdict     PLAY_RECOGNIZED
+appLicensingVerdict       LICENSED
+playProtectVerdict        NO_DATA
+```
+
+Before GmsCore was a privileged app, it returned only `MEETS_BASIC_INTEGRITY`.
 
 ### LineageOS for microG
 
-Tested on 2026-11-12 with Android 16 (SDK 36) and LineageOS for microG 23.2. `playstore-base` 1.3 replaced FakeStore, with CorePatch in Vector for the signing-key change. The checker returned these verdicts with the privacy filter enabled:
+Tested on 2026-11-12 with Android 16 (SDK 36) and LineageOS for microG 23.2. `playstore-base` 1.3 replaced FakeStore, with [CorePatch](https://github.com/LSPosed/CorePatch) in [Vector](https://github.com/JingMatrix/Vector) for the signing-key change. The checker returned these verdicts with the privacy filter enabled:
 
 ```text
 deviceRecognitionVerdict  MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY
@@ -135,18 +142,18 @@ Then open microG Settings, go to **Device Attestation > Advanced**, and turn off
 
 ### 2. Install Zygisk and root hiding
 
-On APatch or KernelSU, install a Zygisk implementation that your integrity module supports, such as [ReZygisk](https://github.com/PerformanC/ReZygisk). The reference device also used [Zygisk Assistant](https://github.com/snake-4/Zygisk-Assistant). Follow its instructions for your root manager, and turn on the manager's unmount option for apps that should not see root.
+On APatch or KernelSU, install a Zygisk implementation that your integrity module supports. The reference device uses [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) on [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next), with [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) to hide root. Follow your Zygisk implementation's instructions for your root manager, and turn on the manager's unmount option for apps that should not see root.
 
 ### 3. Set up attestation
 
 On Android 13+, `MEETS_DEVICE_INTEGRITY` needs three things:
 
 1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile in `custom.pif.prop`. The tested profile set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2026-12-16 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before.
-2. A keystore module. The reference device used [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) [1.2.6-9069c6c](https://github.com/qwq233/OhMyKeymint/releases/tag/1.2.6-9069c6c). Follow its [configuration guide](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md), then check two settings:
+2. A keystore module. The reference device uses [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) [1.3.0-7742865](https://github.com/qwq233/OhMyKeymint/releases/tag/1.3.0-7742865). Follow its [configuration guide](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md), then check two settings:
    - `/data/misc/keystore/omk/injector.toml` must target `com.google.android.gms`, `com.google.android.gsf`, and `com.android.vending`.
    - `os_patchlevel`, `vendor_patchlevel`, and `boot_patchlevel` in `/data/misc/keystore/omk/config.toml` must match the patch level of your Play Integrity Fork profile (`2026-11-05` in the tested profile). Without the profile and matching patch levels, OhMyKeymint returned only `MEETS_BASIC_INTEGRITY`.
 
-   Run only one keystore module at a time. Disable Tricky Store OSS before you enable OhMyKeymint.
+   Run only one keystore module at a time. Disable [Tricky Store OSS](https://github.com/beakthoven/TrickyStoreOSS) before you enable OhMyKeymint.
 3. A working keybox. See [Keybox](#keybox).
 
 Do not copy fingerprints, patch dates, or keys from old guides. Inconsistent device properties can make attestation fail.
@@ -264,9 +271,9 @@ Install a checker such as Play Integrity API Checker through the Play Store, not
 - one of its certificates expires, or
 - Google stops trusting it without listing it.
 
-The reference device used the public `Yurikey68` keybox from [Yurikey](https://github.com/Yurii0307/yurikey). OhMyKeymint reads its keybox from `/data/misc/keystore/omk/keybox.xml` and reloads it automatically when the file changes, without a reboot. To replace it:
+The reference device uses a public keybox from [Integrity-Box](https://github.com/MeowDump/Integrity-Box), installed with `omk-keybox-updater`. OhMyKeymint reads its keybox from `/data/misc/keystore/omk/keybox.xml` and reloads it automatically when the file changes, without a reboot. To replace it:
 
-- Tap the Action button of [`omk-keybox-updater`](modules/omk-keybox-updater/README.md). It downloads the public keyboxes from Yurikey and Integrity-Box, checks them, and installs the one that expires last.
+- Tap the Action button of [`omk-keybox-updater`](modules/omk-keybox-updater/README.md). It downloads the public keyboxes from [Yurikey](https://github.com/Yurii0307/yurikey) and [Integrity-Box](https://github.com/MeowDump/Integrity-Box), checks them, and installs the one that expires last.
 - Or copy a keybox yourself. Write it under a temporary name in the same folder, give it the `keystore` owner, `0600` mode, and the old file's SELinux label, then rename it to `keybox.xml` in one step.
 
 Every keybox change makes OhMyKeymint delete the app keys tied to the old keybox, so some apps may ask you to sign in again.
@@ -343,10 +350,6 @@ See the filter's [troubleshooting](modules/playstore-xray-privacy-filter/README.
 - On a ROM without FakeStore, the root manager or its metamodule must mount the module's `system/` folder, because the module adds new files.
 - On a ROM with FakeStore, FakeStore and Google's Play Store have different signing keys. Your ROM and root setup may need a signature-compatibility workaround such as CorePatch.
 - Back up important data before you change system apps or install sources.
-
-## Earlier setup
-
-The September 2026 setup used Tricky Store OSS with Yurikey Manager and Play Store 53.0.27-31, and passed `MEETS_DEVICE_INTEGRITY`. Tricky Store OSS reads its keybox from `/data/adb/tricky_store/keybox.xml` and reloads it without a reboot. The Yurikey Manager action overwrites that file, `target.txt`, and `security_patch.txt`, so back up `/data/adb/tricky_store/` first if you maintain them yourself.
 
 ## License
 
