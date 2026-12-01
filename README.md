@@ -38,7 +38,7 @@ GmsCore has to be a privileged app because Play Integrity runs in microG's Droid
 Both setups ran on the same Pixel 8 Pro. It runs these components:
 
 - [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next) 3.4.2 in LKM mode
-- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [susfs4ksu module](https://github.com/sidex15/susfs4ksu-module) 2.3.0
+- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [BRENE](https://github.com/rrr333nnn333/BRENE) module v0.0.77
 - [Hybrid Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount) 6.2.6 as the metamodule
 - [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) 2.4
 - [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) v19 with a current Pixel 8 Pro profile
@@ -142,7 +142,7 @@ Then open microG Settings, go to **Device Attestation > Advanced**, and turn off
 
 ### 2. Install Zygisk and root hiding
 
-On APatch or KernelSU, install a Zygisk implementation that your integrity module supports. The reference device uses [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) on [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next), with [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) to hide root. Follow your Zygisk implementation's instructions for your root manager, and turn on the manager's unmount option for apps that should not see root.
+On APatch or KernelSU, install a Zygisk implementation that your integrity module supports. The reference device uses [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) on [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next), with [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) and [BRENE](https://github.com/rrr333nnn333/BRENE) to hide root. Follow your Zygisk implementation's instructions for your root manager, and turn on the manager's unmount option for apps that should not see root.
 
 ### 3. Set up attestation
 
