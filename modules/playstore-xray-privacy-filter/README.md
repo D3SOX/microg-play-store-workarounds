@@ -4,7 +4,7 @@ Optional ARM64 root module that limits what the real Google Play Store can reach
 
 With the filter enabled:
 
-- The Play Store cannot download or update apps.
+- The Play Store cannot download or update apps, unless you [pause the filter](#pause-to-install-apps).
 - The Play Store can reach only four Google hosts. Everything else it tries is blocked.
 - Play Store pages still load app details through those four hosts. The filter does not take the Store offline.
 - Play Integrity, licensing, and app recognition keep working.
@@ -60,6 +60,14 @@ The allowlist comes from observed traffic. Google may need other hosts in the fu
 ## Install
 
 Flash the ZIP in APatch, KernelSU, or a compatible module manager, then reboot. The installer needs network access. It downloads the pinned [Xray-core](#xray-core) release and checks its SHA-256. If the download or check fails, the installation stops and any installed version stays in place. Upgrades replace the installed Xray binary.
+
+## Pause to install apps
+
+Tap the module's Action button to pause the filter for 10 minutes. The module removes its firewall rules, re-enables `DownloadService` if the module disabled it, and adds the Play Store back to the device-idle whitelist. The Play Store can then download and update apps. No reboot is needed.
+
+Tap the Action button again when the installation finishes. Otherwise the filter turns back on after 10 minutes, or at the next reboot if that comes first. Downloads that are still running then stop. The boot log records each pause and resume.
+
+While the filter is paused, the Play Store can update every app it is allowed to replace. Android normally refuses an update signed with a different key, so the Play Store cannot replace microG's GmsCore with Google Play Services. A signature-bypass module, such as CorePatch with "Disable signature comparison" turned on, removes that check. Turn that option off before you pause the filter, or block updates for microG with a module such as [zygisk-detach](https://github.com/j-hc/zygisk-detach).
 
 ## Verify
 

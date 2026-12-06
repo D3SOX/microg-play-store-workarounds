@@ -260,7 +260,7 @@ Install a checker such as Play Integrity API Checker through the Play Store, not
 
 ### 7. Optional modules
 
-- Install [`playstore-xray-privacy-filter`](modules/playstore-xray-privacy-filter/README.md) if you want to keep the Play Store from downloading apps and from reaching most Google hosts. Play Store pages still load with it enabled.
+- Install [`playstore-xray-privacy-filter`](modules/playstore-xray-privacy-filter/README.md) if you want to keep the Play Store from downloading apps and from reaching most Google hosts. Play Store pages still load with it enabled. To install an app from the Play Store, tap the filter's Action button. It pauses the filter for 10 minutes.
 - Use [`play-provenance-repair`](modules/play-provenance-repair/README.md) for apps you own that still complain they were not installed from Google Play.
 
 ## Keybox
@@ -333,7 +333,7 @@ The Store is running from the system copy without its `/data/app` update. Instal
 
 ### Downloads stay on Pending
 
-If the privacy filter is enabled, this is intended. Otherwise see [Downloads stay pending](modules/playstore-base/README.md#downloads-stay-pending).
+If the privacy filter is enabled, this is intended. Tap its Action button to [pause it](modules/playstore-xray-privacy-filter/README.md#pause-to-install-apps) for 10 minutes. Otherwise see [Downloads stay pending](modules/playstore-base/README.md#downloads-stay-pending).
 
 ### An app is `UNRECOGNIZED_VERSION` or `UNLICENSED`
 
