@@ -6,7 +6,6 @@ GMS_APK="$APPS/PrebuiltGmsCore/PrebuiltGmsCore.apk"
 GMS_PERMS="$MODPATH/system/product/etc/permissions/privapp-permissions-playstore-base-gmscore.xml"
 # The GmsCore copy of the installed module, if it has one.
 OLD_GMS_APK="/data/adb/modules/playstore_base/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
-APKSIG="$MODPATH/apksig.awk"
 # SHA-256 of the certificates that sign Google's Play Store and microG's
 # GmsCore.
 PLAY_SIGNER="7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053"
@@ -23,51 +22,36 @@ installed_apk() {
     echo "$apk_paths"
 }
 
-# Prints the SHA-256 of the APK's signing certificate, read from its v3 or v2
-# signature block. This does not check the signature itself, so it only tells
-# the right app from the wrong one, such as microG Companion. Android verified
-# an installed APK when it installed it. Check a bundled APK with apksigner.
-apk_signer() {
-    apk_size=$(wc -c < "$1") || return 1
-    apk_tail=65557
-    [ "$apk_size" -ge "$apk_tail" ] || apk_tail=$apk_size
-    apk_cd=$(tail -c "$apk_tail" "$1" | od -An -v -tx1 |
-        awk -v mode=eocd -v base=$((apk_size - apk_tail)) -f "$APKSIG") || return 1
-    [ "$apk_cd" -ge 24 ] || return 1
-    # shellcheck disable=SC2046 # split into offset and length
-    set -- "$1" $(tail -c +$((apk_cd - 23)) "$1" | head -c 24 | od -An -v -tx1 |
-        awk -v mode=block -v cd="$apk_cd" -f "$APKSIG")
-    [ "$#" -eq 3 ] || return 1
-    # shellcheck disable=SC2046 # split into offset and length
-    set -- "$1" $(tail -c +$(($2 + 1)) "$1" | head -c "$3" | od -An -v -tx1 |
-        awk -v mode=cert -v base="$2" -f "$APKSIG")
-    [ "$#" -eq 3 ] || return 1
-    tail -c +$(($2 + 1)) "$1" | head -c "$3" | sha256sum | cut -d ' ' -f 1
+# Prints the SHA-256 of the signing certificate that PackageManager verified
+# for the installed package, or nothing if it has more than one or none.
+installed_signer() {
+    dumpsys package "$1" 2>/dev/null |
+        sed -n 's/^[[:space:]]*Signatures: \[\([0-9A-Fa-f:]*\)\][[:space:]]*$/\1/p' |
+        head -n 1 | tr -d : | tr A-F a-f
 }
 
 rm -f "$APPS/FakeStore/PUT_PLAYSTORE_APK_HERE.txt"
 
 if [ -f "$PLAY_APK" ]; then
     ui_print "- Using the Play Store APK in this ZIP."
-    WRONG_SIGNER="The Play Store APK in this ZIP is not signed by Google."
 else
     SRC=$(installed_apk com.android.vending)
     case $? in
         1) abort "! The Play Store is not installed. Install Google's Play Store APK with adb install first, or build this module with build-module.sh." ;;
         2) abort "! The installed Play Store has split APKs. Build this module with build-module.sh and a standalone APK." ;;
     esac
+    # microG Companion has the same package name.
+    SIGNER=$(installed_signer com.android.vending)
+    [ "$SIGNER" = "$PLAY_SIGNER" ] ||
+        abort "! The installed com.android.vending is not Google's Play Store. \
+If it is microG Companion, uninstall it and install the Play Store APK first. \
+If the ROM ships FakeStore, build this module with build-module.sh. \
+Its signing certificate has SHA-256 ${SIGNER:-unknown}."
     ui_print "- Copying the installed Play Store from"
     ui_print "  $SRC"
     mkdir -p "$APPS/FakeStore"
     cp "$SRC" "$PLAY_APK" || abort "! Could not copy the Play Store APK."
-    WRONG_SIGNER="The installed com.android.vending is not Google's Play Store. \
-If it is microG Companion, uninstall it and install the Play Store APK first. \
-If the ROM ships FakeStore, build this module with build-module.sh."
 fi
-
-SIGNER=$(apk_signer "$PLAY_APK")
-[ "$SIGNER" = "$PLAY_SIGNER" ] ||
-    abort "! $WRONG_SIGNER Its signing certificate has SHA-256 ${SIGNER:-unreadable}."
 
 if [ -f /product/priv-app/FakeStore/FakeStore.apk ]; then
     ui_print "- This ROM ships microG FakeStore. The Play Store replaces it."
@@ -99,7 +83,7 @@ else
         /data/app/*)
             # Google Play Services must not become privileged with microG's
             # allowlist.
-            if [ "$(apk_signer "$SRC")" != "$MICROG_SIGNER" ]; then
+            if [ "$(installed_signer com.google.android.gms)" != "$MICROG_SIGNER" ]; then
                 ui_print "- The installed GmsCore is not signed by microG. Skipping it."
                 ui_print "  To add another build, pass its APK to build-module.sh."
                 SRC=""

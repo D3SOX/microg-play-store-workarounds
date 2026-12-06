@@ -168,6 +168,7 @@ test('a batch stops when a repair is still running', async () => {
   ['a.app', 'b.app'].forEach(p => api.picked.add(p));
   await api.repairPicked();
   expect(launched.length).toBe(1);
+  expect(element('batchStatus0').textContent).toBe('Still running');
   expect(element('batchStatus1').textContent).toBe('Skipped');
   expect(element('batchOut0').textContent).toContain('still running');
   expect(element('repairSelectedBtn').disabled).toBe(false);

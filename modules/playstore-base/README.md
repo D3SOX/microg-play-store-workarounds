@@ -45,7 +45,7 @@ ROMs that ship microG, such as LineageOS for microG, already install GmsCore as 
 
 ## Choose a Play Store APK
 
-Use an official Google-signed standalone APK, not an APK bundle, for your Android version. The installer refuses a Play Store with another signer, such as microG Companion, which has the same package name. To check an APK before you install it, use `apksigner` from Android SDK Build-Tools:
+Use an official Google-signed standalone APK, not an APK bundle, for your Android version. When the installer copies the installed Play Store, it refuses one with another signer, such as microG Companion, which has the same package name. It does not check an APK you bundle with `build-module.sh`. Check an APK before you install or bundle it with `apksigner` from Android SDK Build-Tools:
 
 ```bash
 apksigner verify --print-certs PlayStore.apk
@@ -180,7 +180,7 @@ The path should be in `/data/app`, and every permission should show `granted=tru
 
 ## What the module does
 
-- When you flash it, `customize.sh` takes the Play Store APK from the ZIP. If the ZIP has none, it copies the installed Play Store, which must be a single APK. It checks that Google's key signed the APK, by reading the SHA-256 of the signing certificate from the APK's v3 or v2 signature block with `apksig.awk`. Without a GmsCore APK in the ZIP, it copies an installed GmsCore from `/data/app`, or keeps the GmsCore copy of the installed module if GmsCore runs from that copy.
+- When you flash it, `customize.sh` takes the Play Store APK from the ZIP. If the ZIP has none, it copies the installed Play Store, which must be a single APK. Before it copies the Play Store, it checks that PackageManager verified Google's signing certificate for it. Without a GmsCore APK in the ZIP, it copies an installed GmsCore from `/data/app` if microG's key signed it, or keeps the GmsCore copy of the installed module if GmsCore runs from that copy.
 - `customize.sh` then checks for `/product/priv-app/FakeStore/FakeStore.apk`. If the ROM has no FakeStore, it moves the APK in the module to `system/product/priv-app/Phonesky/Phonesky.apk`. It also removes the GmsCore APK and its allowlist if the ROM already has GmsCore. If you later switch ROMs, flash the module again.
 - On a ROM without FakeStore, the root manager adds the APK and the allowlist as new files at boot, and the module does nothing else before boot completes.
 - On a ROM with FakeStore, `post-fs-data.sh` bind-mounts the allowlist over `/product/etc/permissions/privapp-permissions-com.android.vending.xml`, then the APK over `/product/priv-app/FakeStore/FakeStore.apk`. If the allowlist mount fails, it skips the APK, so the device boots with FakeStore instead of looping.

@@ -91,7 +91,6 @@ class ReleaseTests(unittest.TestCase):
                 if name.startswith('playstore_base-v'):
                     self.assertIn('module.prop', names)
                     self.assertIn('customize.sh', names)
-                    self.assertIn('apksig.awk', names)
                 if name.startswith('play_provenance_repair'):
                     self.assertIn('version=9.8.7', archive.read('module.prop').decode())
                     self.assertIn('webroot/index.html', archive.namelist())

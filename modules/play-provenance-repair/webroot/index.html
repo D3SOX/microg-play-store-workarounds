@@ -775,8 +775,7 @@
     ['refreshBtn', 'user', 'selectShownBtn'].forEach(id => { $(id).disabled = value; });
     $('repairBtn').disabled = value || !selected;
     $('clearEfuseBtn').disabled = value;
-    document.querySelectorAll?.('.pick').forEach(box => { box.disabled = value; });
-    renderSelection();
+    renderResults();
   }
 
   async function inspectPackage(pkg) {
@@ -1000,8 +999,9 @@
       } catch (e) {
         text += `\n\nERROR: ${e.message}`;
         // A repair that is still running must not overlap the next one.
-        if (/still running/.test(e.message)) stopBatch = true;
-        status.textContent = 'Failed';
+        const running = /still running/.test(e.message);
+        if (running) stopBatch = true;
+        status.textContent = running ? 'Still running' : 'Failed';
         status.className = 'status bad';
         results.failed++;
       }

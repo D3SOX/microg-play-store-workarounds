@@ -1,13 +1,9 @@
-import hashlib
-import io
 import os
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import tempfile
 import unittest
-import zipfile
 
 SRC = Path(__file__).resolve().parents[1] / 'modules/playstore-base/module-src'
 SCRIPT = SRC / 'post-fs-data.sh'
@@ -97,43 +93,8 @@ class PostFsDataTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
 
-V2, V3 = 0x7109871a, 0xf05368c0
-
-
-def lp(data):
-    return struct.pack('<I', len(data)) + data
-
-
-def signature_block(cert):
-    # Signers > signer > signed data > (digests, certificates).
-    signed_data = lp(lp(b'digest')) + lp(lp(cert) + lp(b'second certificate')) + b'attributes'
-    return lp(lp(lp(signed_data) + lp(b'signatures') + lp(b'public key')))
-
-
-def make_apk(path, schemes, comment=b''):
-    """Writes a ZIP with an APK Signing Block that maps block IDs to certificates."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w') as z:
-        z.writestr('AndroidManifest.xml', 'manifest' * 100)
-        z.comment = comment
-    data = buf.getvalue()
-    if schemes:
-        eocd = data.rfind(b'PK\x05\x06')
-        cd = struct.unpack('<I', data[eocd + 16:eocd + 20])[0]
-        pairs = struct.pack('<QI', 4 + 40, 0x42726577) + bytes(40)
-        for block_id, cert in schemes.items():
-            value = signature_block(cert)
-            pairs += struct.pack('<QI', 4 + len(value), block_id) + value
-        size = len(pairs) + 24
-        block = struct.pack('<Q', size) + pairs + struct.pack('<Q', size) + b'APK Sig Block 42'
-        data = (data[:cd] + block + data[cd:eocd + 16] +
-                struct.pack('<I', cd + len(block)) + data[eocd + 20:])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-
-
-GOOGLE_CERT = b'\x30\x82 Google test certificate \x00\x01\xff' * 20
-OTHER_CERT = b'\x30\x82 microG test certificate' * 20
+GOOGLE = '7C:E8:3C:1B:71:F3:D5:72:FE:D0:4C:8D:40:C5:CB:10:FF:75:E6:D8:7D:9D:F6:FB:D5:3F:04:68:C2:90:50:53'
+MICROG = '9B:D0:67:27:E6:27:96:C0:13:0E:B6:DA:B3:9B:73:15:74:51:58:2C:BD:13:8E:86:C4:68:AC:C3:95:D1:41:65'
 
 
 class CustomizeTests(unittest.TestCase):
@@ -143,9 +104,9 @@ class CustomizeTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.modpath = self.root / 'module'
         self.apps = self.modpath / 'system/product/priv-app'
-        make_apk(self.apps / 'FakeStore/FakeStore.apk', {V3: GOOGLE_CERT})
+        (self.apps / 'FakeStore').mkdir(parents=True)
+        (self.apps / 'FakeStore/FakeStore.apk').write_text('bundled play store')
         (self.apps / 'FakeStore/PUT_PLAYSTORE_APK_HERE.txt').write_text('placeholder')
-        shutil.copy(SRC / 'apksig.awk', self.modpath / 'apksig.awk')
         self.gms_perms = self.modpath / 'system/product/etc/permissions/privapp-permissions-playstore-base-gmscore.xml'
         self.gms_perms.parent.mkdir(parents=True)
         self.gms_perms.write_text('<permissions/>')
@@ -154,11 +115,8 @@ class CustomizeTests(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         self.installed = {}
+        self.signers = {}
         script = (SRC / 'customize.sh').read_text()
-        script = script.replace('7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053',
-                                hashlib.sha256(GOOGLE_CERT).hexdigest())
-        script = script.replace('9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165',
-                                hashlib.sha256(OTHER_CERT).hexdigest())
         script = script.replace('/data/adb/modules/playstore_base', str(self.root / 'old'))
         script = script.replace('/data/app/', str(self.root / 'data/app') + '/')
         script = script.replace('/product/priv-app/FakeStore/FakeStore.apk', str(self.rom / 'FakeStore.apk'))
@@ -173,6 +131,12 @@ class CustomizeTests(unittest.TestCase):
         pm = self.bin / 'pm'
         pm.write_text(f'#!/bin/sh\ncase "$2" in\n{cases}esac\n')
         pm.chmod(0o755)
+        # PackageManager prints the verified signer under "Domain verification status".
+        cases = ''.join(f'  {pkg}) echo "Domain verification status:"; echo "    Signatures: [{signer}]" ;;\n'
+                        for pkg, signer in self.signers.items())
+        dumpsys = self.bin / 'dumpsys'
+        dumpsys.write_text(f'#!/bin/sh\necho "  Package [$2] (1):"\ncase "$2" in\n{cases}esac\n')
+        dumpsys.chmod(0o755)
         wrapper = ('ui_print() { echo "$1"; }\n'
                    'abort() { echo "$1"; exit 1; }\n'
                    f'MODPATH="{self.modpath}"\n'
@@ -180,13 +144,15 @@ class CustomizeTests(unittest.TestCase):
         return subprocess.run(['sh', '-c', wrapper], capture_output=True, text=True,
                               env=dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}'))
 
-    def install_app(self, pkg, *names, schemes=None):
+    def install_app(self, pkg, *names, signer=None):
         paths = []
         for name in names:
             path = self.root / 'data/app' / pkg / name
-            make_apk(path, {V3: GOOGLE_CERT} if schemes is None else schemes)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'{pkg} {name}')
             paths.append(path)
         self.installed[pkg] = paths
+        self.signers[pkg] = signer or (GOOGLE if pkg == 'com.android.vending' else MICROG)
         return paths
 
     def layout(self):
@@ -209,7 +175,8 @@ class CustomizeTests(unittest.TestCase):
         self.assertFalse(self.gms_perms.exists())
 
     def add_gmscore(self):
-        make_apk(self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk', {V3: OTHER_CERT})
+        (self.apps / 'PrebuiltGmsCore').mkdir()
+        (self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').write_text('bundled gmscore')
 
     def test_gmscore_is_added_when_the_rom_has_none(self):
         self.add_gmscore()
@@ -240,7 +207,7 @@ class CustomizeTests(unittest.TestCase):
     def test_copies_the_installed_play_store_and_gmscore(self):
         self.remove_bundled_play_store()
         [play] = self.install_app('com.android.vending', 'base.apk')
-        [gms] = self.install_app('com.google.android.gms', 'base.apk', schemes={V2: OTHER_CERT})
+        [gms] = self.install_app('com.google.android.gms', 'base.apk')
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.layout(), ['Phonesky', 'Phonesky/Phonesky.apk',
@@ -256,40 +223,25 @@ class CustomizeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('split APKs', result.stdout)
 
-    def test_signer_comes_from_the_v3_block_or_else_the_v2_block(self):
-        for schemes, comment in (({V2: GOOGLE_CERT}, b''),
-                                 ({V2: OTHER_CERT, V3: GOOGLE_CERT}, b''),
-                                 ({V3: GOOGLE_CERT}, b'zip comment')):
-            with self.subTest(schemes=schemes, comment=comment):
-                make_apk(self.apps / 'FakeStore/FakeStore.apk', schemes, comment)
-                result = self.install()
-                self.assertEqual(result.returncode, 0, result.stdout)
-                shutil.rmtree(self.apps)
-
     def test_installed_play_store_with_another_signer_aborts(self):
         # microG Companion has the Play Store's package name.
         self.remove_bundled_play_store()
-        for schemes in ({V3: OTHER_CERT}, {V3: OTHER_CERT, V2: GOOGLE_CERT}, {}):
-            with self.subTest(schemes=schemes):
-                self.install_app('com.android.vending', 'base.apk', schemes=schemes)
+        for signer in (MICROG, f'{GOOGLE}, {MICROG}', ''):
+            with self.subTest(signer=signer):
+                self.install_app('com.android.vending', 'base.apk', signer=signer or 'none')
+                if not signer:
+                    del self.signers['com.android.vending']
                 result = self.install()
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("not Google's Play Store", result.stdout)
-                expected = hashlib.sha256(OTHER_CERT).hexdigest() if schemes else 'unreadable'
-                self.assertIn(expected, result.stdout)
-                # The root manager deletes the module after an abort.
-                self.remove_bundled_play_store()
-
-    def test_bundled_apk_with_another_signer_aborts(self):
-        make_apk(self.apps / 'FakeStore/FakeStore.apk', {V3: OTHER_CERT})
-        result = self.install()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('APK in this ZIP is not signed by Google', result.stdout)
+                self.assertIn(MICROG.replace(':', '').lower() if signer == MICROG else 'SHA-256 unknown', result.stdout)
+                self.assertFalse((self.apps / 'FakeStore/FakeStore.apk').exists())
 
     def test_gmscore_without_update_keeps_the_installed_module_copy(self):
         # GmsCore runs from the module's system copy when it has no update.
         old = self.root / 'old/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
-        make_apk(old, {V3: OTHER_CERT})
+        old.parent.mkdir(parents=True)
+        old.write_text('old module gmscore')
         self.installed['com.google.android.gms'] = ['/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk']
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -297,7 +249,7 @@ class CustomizeTests(unittest.TestCase):
 
     def test_installed_gmscore_not_signed_by_microg_is_skipped(self):
         # Google Play Services in GmsCore's place must not become privileged.
-        self.install_app('com.google.android.gms', 'base.apk', schemes={V3: GOOGLE_CERT})
+        self.install_app('com.google.android.gms', 'base.apk', signer=GOOGLE)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('PrebuiltGmsCore', self.layout())
