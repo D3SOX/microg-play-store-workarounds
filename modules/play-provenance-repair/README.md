@@ -14,20 +14,28 @@ Flash the ZIP in APatch or KernelSU. The module has no boot scripts, mounts noth
 
 In the module's WebUI:
 
-1. Search for the app by name or package name, or enter a package name.
-2. Check its status. The WebUI shows the version, installer, installer UID, initiator, originator, package source, and whether PAIRIP (Google Play automatic protection) is present.
+1. Find the app. The list shows every app you installed with its installer, such as **Play Store**, **F-Droid**, **ADB**, or **No installer**. Search by name or package name, or filter the list to apps that are **Not from Play**.
+2. Tap the app to inspect it. The WebUI shows the version, installer, installer UID, initiator, originator, package source, and whether PAIRIP (Google Play automatic protection) is present.
 3. Select **Repair provenance** only if the app complains about its install source.
 
-The WebUI shows the repair's progress and full transcript, then inspects the app again. It repairs one app at a time on purpose. Apps from F-Droid, Obtainium, Aurora, restore tools, or manual installs can have a non-Play install source for good reasons.
+To repair several apps, tick them in the list, or tap **Select shown** to tick every app the search and filter show, then tap **Repair** in the bar at the bottom. The WebUI lists the apps and asks you to confirm, then repairs them one after another. It shows each app's result and transcript, keeps going when one fails, and keeps failed apps selected. **Stop** ends the run after the current app. This helps after you uninstall microG Companion, when many apps lose their installer at once.
+
+Apps from F-Droid, Obtainium, Aurora, restore tools, or manual installs can have a non-Play install source for good reasons. The WebUI never selects apps by itself, and the CLI has no command that repairs all apps.
+
+On a phone with more than one Android user, such as Private space or a work profile, pick the user next to the search field. Private space and work profiles must be unlocked to check an app's eFuse preferences and to clear them. A locked user shows `locked` as the eFuse state.
 
 The same actions work from a shell on the phone, in a terminal app or after `adb shell`:
 
 ```sh
-su -c '/data/adb/modules/play_provenance_repair/playfix.sh inspect PACKAGE'
-su -c '/data/adb/modules/play_provenance_repair/playfix.sh repair PACKAGE'
-su -c '/data/adb/modules/play_provenance_repair/playfix.sh clear-efuse PACKAGE'
-su -c '/data/adb/modules/play_provenance_repair/playfix.sh play-uid'
+su -c '/data/adb/modules/play_provenance_repair/playfix.sh inspect PACKAGE [USER]'
+su -c '/data/adb/modules/play_provenance_repair/playfix.sh repair PACKAGE [USER]'
+su -c '/data/adb/modules/play_provenance_repair/playfix.sh clear-efuse PACKAGE [USER]'
+su -c '/data/adb/modules/play_provenance_repair/playfix.sh apps [USER]'
+su -c '/data/adb/modules/play_provenance_repair/playfix.sh users'
+su -c '/data/adb/modules/play_provenance_repair/playfix.sh play-uid [USER]'
 ```
+
+`USER` is an Android user ID from `users`. It defaults to 0, the main user. `apps` prints each user-installed app with its installer, separated by a tab.
 
 The module's Action button shows these commands.
 
@@ -45,7 +53,7 @@ An app counts as repaired when both `installerPackageName` and `initiatingPackag
 
 ## How the repair works
 
-1. The helper first sets the installer to the Play Store, running as the Play Store's UID. This equals `su <play-uid> -c 'cmd package set-installer PACKAGE com.android.vending'`. The helper looks up the UID itself.
+1. The helper first sets the installer to the Play Store, running as the Play Store's UID in that user. This equals `su <play-uid> -c 'cmd package set-installer PACKAGE com.android.vending'`. The helper looks up the UID itself.
 2. If either field is still not Google Play, the helper reinstalls the app in place as the Play Store. This happens when Android rejects step 1 because the old installer has a different signing key, and when the initiator is wrong, because step 1 does not change it. The helper creates a PackageInstaller session as the Play Store's UID with `-i com.android.vending`, stages the app's currently installed APK and splits, and commits the session.
 
 The reinstall keeps the app's data and downloads nothing. A plain `cmd package install -r` from the Play Store's UID does not work, because Android restricts install modes by calling UID.

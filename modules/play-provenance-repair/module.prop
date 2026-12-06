@@ -1,7 +1,7 @@
 id=play_provenance_repair
 name=Play Install Provenance Repair
-version=1.1.10
+version=1.2
 versionCode=120
 author=D3SOX (AI-Assisted)
-description=Repair Google Play installer/initiator provenance for legitimately owned apps, with guarded detection and cleanup of stale PAIRIP eFuse warning state.
+description=Repair Google Play installer/initiator provenance for legitimately owned apps in every Android user, one at a time or several at once, with guarded detection and cleanup of stale PAIRIP eFuse warning state.
 updateJson=https://github.com/D3SOX/microg-play-store-workarounds/releases/latest/download/play_provenance_repair.json

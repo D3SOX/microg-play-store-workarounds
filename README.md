@@ -187,7 +187,7 @@ adb shell "pm list packages -3 -i | grep installer=com.android.vending"
 adb uninstall com.android.vending
 ```
 
-After step 5, repair each listed app with [`play-provenance-repair`](modules/play-provenance-repair/README.md), or reinstall it from the Play Store.
+After step 5, repair the listed apps with [`play-provenance-repair`](modules/play-provenance-repair/README.md), or reinstall them from the Play Store. Its WebUI can select and repair several apps at once.
 
 #### Install the Play Store and flash the module
 

@@ -27,6 +27,20 @@ cleanup_session() {
 trap cleanup_session EXIT
 trap 'exit 130' INT TERM
 
+# Takes the optional user argument of a command. Defaults to the main user.
+set_user() {
+    case "${1:-0}" in
+        *[!0-9]*) fail "Invalid user ID: $1" ;;
+    esac
+    USER_ID="${1:-0}"
+}
+
+# Credential-encrypted app data, such as preferences, is readable only while
+# the user is unlocked. A stopped Private space or work profile is locked.
+user_unlocked() {
+    am get-started-user-state "$USER_ID" 2>/dev/null | grep -q RUNNING_UNLOCKED
+}
+
 validate_pkg() {
     PKG="$1"
     case "$PKG" in
@@ -37,7 +51,7 @@ validate_pkg() {
 }
 
 package_exists() {
-    pm path "$1" 2>/dev/null | grep -q '^package:'
+    pm path --user "$USER_ID" "$1" 2>/dev/null | grep -q '^package:'
 }
 
 get_play_uid() {
@@ -125,10 +139,16 @@ inspect_pkg() {
         PAIRIP="false"
     fi
 
-    EFUSE_FILE="$(find_efuse_file "$PKG" 2>/dev/null || true)"
-    EFUSE_STATE="$(get_efuse_state "$EFUSE_FILE")"
+    if user_unlocked; then
+        EFUSE_FILE="$(find_efuse_file "$PKG" 2>/dev/null || true)"
+        EFUSE_STATE="$(get_efuse_state "$EFUSE_FILE")"
+    else
+        EFUSE_FILE=""
+        EFUSE_STATE="locked"
+    fi
 
     say "package=$PKG"
+    say "user=$USER_ID"
     say "versionName=$VERSION_NAME"
     say "versionCode=$VERSION_CODE"
     say "installerPackageName=$INSTALLER"
@@ -148,9 +168,10 @@ repair_pkg() {
     [ "$PKG" != "$PLAY_PKG" ] || fail "Refusing to modify the Play Store package itself."
 
     PLAY_UID="$(get_play_uid)"
-    [ -n "$PLAY_UID" ] || fail "Could not determine the main-user Play Store UID."
+    [ -n "$PLAY_UID" ] || fail "Could not determine the Play Store UID of user $USER_ID."
 
     say "Package: $PKG"
+    say "User: $USER_ID"
     say "Play Store UID: $PLAY_UID"
     say
     say "[1/4] Setting installer package to Google Play..."
@@ -180,7 +201,7 @@ repair_pkg() {
         return 0
     fi
 
-    APKS="$(pm path "$PKG" 2>/dev/null | sed 's/^package://')"
+    APKS="$(pm path --user "$USER_ID" "$PKG" 2>/dev/null | sed 's/^package://')"
     [ -n "$APKS" ] || fail "Could not locate the currently installed APKs."
 
     say
@@ -278,6 +299,7 @@ clear_efuse() {
     validate_pkg "$PKG"
     package_exists "$PKG" || fail "Package is not installed for user $USER_ID: $PKG"
     [ "$PKG" != "$PLAY_PKG" ] || fail "Refusing to modify the Play Store package itself."
+    user_unlocked || fail "User $USER_ID is locked. Unlock it, then try again."
 
     read_package_dump || return 1
 
@@ -332,30 +354,59 @@ clear_efuse() {
     say "SUCCESS"
 }
 
-case "${1:-}" in
-    inspect)
-        [ $# -eq 2 ] || fail "Usage: $0 inspect PACKAGE"
-        inspect_pkg "$2"
-        ;;
-    repair)
-        [ $# -eq 2 ] || fail "Usage: $0 repair PACKAGE"
-        repair_pkg "$2"
-        ;;
-    clear-efuse)
-        [ $# -eq 2 ] || fail "Usage: $0 clear-efuse PACKAGE"
-        clear_efuse "$2"
+# Prints "ID<TAB>name<TAB>running" or "...<TAB>stopped" for each Android user.
+list_users() {
+    pm list users 2>/dev/null | sed -n \
+        -e 's/.*UserInfo{\([0-9][0-9]*\):\(.*\):[0-9a-fA-F]*} running.*/\1	\2	running/p' \
+        -e 's/.*UserInfo{\([0-9][0-9]*\):\(.*\):[0-9a-fA-F]*}[[:space:]]*$/\1	\2	stopped/p'
+}
+
+# Prints "package<TAB>installer" for each user-installed app of the user.
+# The installer is "null" when PackageManager has none.
+list_apps() {
+    OUT="$(pm list packages -3 -i --user "$USER_ID" 2>/dev/null)" ||
+        fail "Could not list the apps of user $USER_ID."
+    printf '%s\n' "$OUT" |
+        sed -n 's/^package:\([A-Za-z0-9._]*\)[[:space:]]*installer=\(.*\)$/\1	\2/p' | sort
+}
+
+ACTION="${1:-}"
+[ $# -eq 0 ] || shift
+case "$ACTION" in
+    inspect|repair|clear-efuse)
+        [ $# -eq 1 ] || [ $# -eq 2 ] || fail "Usage: $0 $ACTION PACKAGE [USER]"
+        set_user "${2:-}"
+        case "$ACTION" in
+            inspect) inspect_pkg "$1" ;;
+            repair) repair_pkg "$1" ;;
+            clear-efuse) clear_efuse "$1" ;;
+        esac
         ;;
     play-uid)
+        [ $# -le 1 ] || fail "Usage: $0 play-uid [USER]"
+        set_user "${1:-}"
         UID_VALUE="$(get_play_uid)"
         [ -n "$UID_VALUE" ] || fail "Could not determine Play Store UID"
         say "$UID_VALUE"
         ;;
+    apps)
+        [ $# -le 1 ] || fail "Usage: $0 apps [USER]"
+        set_user "${1:-}"
+        list_apps
+        ;;
+    users)
+        list_users
+        ;;
     *)
         say "Usage:"
-        say "  $0 inspect PACKAGE"
-        say "  $0 repair PACKAGE"
-        say "  $0 clear-efuse PACKAGE"
-        say "  $0 play-uid"
+        say "  $0 inspect PACKAGE [USER]"
+        say "  $0 repair PACKAGE [USER]"
+        say "  $0 clear-efuse PACKAGE [USER]"
+        say "  $0 play-uid [USER]"
+        say "  $0 apps [USER]"
+        say "  $0 users"
+        say
+        say "USER is an Android user ID from 'users'. It defaults to 0, the main user."
         exit 1
         ;;
 esac
