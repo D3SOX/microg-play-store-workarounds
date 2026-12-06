@@ -303,7 +303,7 @@
     <div id="results"></div>
   </section>
 
-  <section id="details" class="card hidden">
+  <section id="details" class="card hidden" tabindex="-1" aria-label="Selected app">
     <div class="row" style="justify-content:space-between; align-items:flex-start">
       <div class="grow">
         <h2 id="selectedLabel" style="margin-bottom:3px">Selected app</h2>
@@ -766,7 +766,7 @@
         renderResults();
       }
     } catch (e) {
-      state.textContent = 'Could not load app list: ' + e.message;
+      if (user === currentUser) state.textContent = 'Could not load app list: ' + e.message;
     }
   }
 
@@ -1101,7 +1101,8 @@
       if (e.target.checked) picked.add(row.dataset.pkg); else picked.delete(row.dataset.pkg);
       renderSelection();
     } else if (e.target.closest('.open')) {
-      inspectPackage(row.dataset.pkg);
+      // Rendering replaces the row, so move the focus to the details.
+      inspectPackage(row.dataset.pkg).then(() => $('details').focus({ preventScroll: true }));
       $('details').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   });

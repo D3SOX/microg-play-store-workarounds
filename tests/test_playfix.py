@@ -129,7 +129,7 @@ case "$*" in *--user\\ 10*) echo package:{self.root}/installed/base.apk ;; esac'
         self.assertIn('not installed for user 0', result.stderr)
 
     def test_invalid_user_is_rejected(self):
-        for user in ('x', '-1', '1 0'):
+        for user in ('x', '-1', '1 0', '010', '00'):
             result = self.run_tool('inspect', user)
             self.assertEqual(result.returncode, 1)
             self.assertIn('Invalid user ID', result.stderr)

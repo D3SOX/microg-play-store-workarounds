@@ -81,6 +81,7 @@ else
     # Copy the installed GmsCore, which becomes the update of this copy. If it
     # has no update, keep the copy of the installed module.
     SRC=$(installed_apk com.google.android.gms)
+    [ $? -ne 2 ] || ui_print "- The installed GmsCore has split APKs, so it cannot be copied."
     case $SRC in
         /data/app/*)
             # Google Play Services must not become privileged with microG's
@@ -95,13 +96,17 @@ else
     esac
     if [ -z "$SRC" ]; then
         :
+    elif [ "$SRC" = "$OLD_GMS_APK" ] && [ -f "$SRC" ]; then
+        ui_print "- Keeping the GmsCore copy of the installed module."
+        mkdir -p "$APPS/PrebuiltGmsCore"
+        cp "$SRC" "$GMS_APK" || abort "! Could not copy the GmsCore APK."
     elif [ -f "$SRC" ]; then
         ui_print "- Copying the installed GmsCore from"
         ui_print "  $SRC"
         mkdir -p "$APPS/PrebuiltGmsCore"
         cp "$SRC" "$GMS_APK" || abort "! Could not copy the GmsCore APK."
     else
-        ui_print "- GmsCore is not installed as an app. Skipping it."
+        ui_print "- GmsCore is not installed as a single APK. Skipping it."
     fi
 fi
 if [ -f "$GMS_APK" ]; then

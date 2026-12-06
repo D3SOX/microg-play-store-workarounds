@@ -81,8 +81,8 @@ esac''')
         result = self.run_script('service.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
         rules = self.rules()
-        for rule in (f'iptables -w -A playstore_xray -m owner --uid-owner {UID} -j REJECT',
-                     f'ip6tables -w -A playstore_xray -m owner --uid-owner {UID} -j REJECT',
+        for rule in (f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT',
+                     f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT',
                      f'iptables -w -t nat -A playstore_xray -m owner --uid-owner {UID} -p tcp -j REDIRECT --to-ports 12345',
                      'iptables -w -t filter -I OUTPUT 1 -j playstore_xray',
                      'iptables -w -t nat -I OUTPUT 1 -j playstore_xray'):
@@ -163,10 +163,10 @@ esac''')
         self.run_script('service.sh')
         rules = self.rules()
         for uid in (UID, f'10{UID}', f'11{UID}'):
-            self.assertIn(f'iptables -w -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
-            self.assertIn(f'ip6tables -w -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
+            self.assertIn(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
+            self.assertIn(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
             self.assertIn(f'-A playstore_xray -m owner --uid-owner {uid} -p tcp -j REDIRECT', rules)
-        self.assertEqual(rules.count('-j REJECT'), 6)
+        self.assertEqual(rules.count('-A playstore_xray -m owner --uid-owner'), 18)
         self.assertIn('UID=1010144 of user 10 from packages.list', self.bootlog())
         pm = (self.root / 'pm.log').read_text()
         for user in (0, 10, 11):
@@ -184,9 +184,30 @@ esac''')
         add_user_on_first_tick()
         self.run_script('service.sh')
         rules = self.rules()
-        self.assertEqual(rules.count(f'iptables -w -A playstore_xray -m owner --uid-owner 12{UID} -j REJECT'), 1)
+        self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner 12{UID} -j REJECT'), 1)
         log = self.bootlog()
         self.assertLess(log.index('tick'), log.index(f'UID=12{UID} of user 12'))
+
+    def test_watchdog_retries_only_the_rules_that_failed(self):
+        self.add_users(0)
+        (self.root / 'watch_limit').write_text('1')
+        # The IPv6 rule fails until the first watchdog tick.
+        self.mock(self.bin / 'ip6tables', f'''echo "ip6tables $*" >> "{self.root / 'rules'}"
+case "$*" in *" -C "*|*" -D "*) exit 1 ;; esac
+case "$*" in *"-A playstore_xray"*) [ -f "{self.root / 'watch'}" ] || exit 1 ;; esac
+exit 0''')
+        # IPv4 -C finds the rules that were appended before.
+        self.mock(self.bin / 'iptables', f'''echo "iptables $*" >> "{self.root / 'rules'}"
+case "$*" in *" -C OUTPUT "*|*" -D "*) exit 1 ;; esac
+case "$*" in *" -C "*) grep -qxF "iptables $(echo "$*" | sed 's/ -C / -A /')" "{self.root / 'rules'}" ;; esac''')
+        self.run_script('service.sh')
+        log = self.bootlog()
+        self.assertIn(f'rules for Play Store UID={UID} of user 0 are incomplete', log)
+        self.assertIn('filtering is incomplete', log)
+        self.assertLess(log.index('tick'), log.index(f'blocking Play Store UID={UID} of user 0'))
+        rules = self.rules()
+        self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
+        self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 1)
 
     def test_marked_users_get_download_service_back(self):
         self.mark_download_service('0\n10\n')

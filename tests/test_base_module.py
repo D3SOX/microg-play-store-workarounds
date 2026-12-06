@@ -256,11 +256,22 @@ class CustomizeTests(unittest.TestCase):
         self.assertFalse(self.gms_perms.exists())
         self.assertIn('not signed by microG', result.stdout)
 
+    def test_split_gmscore_keeps_the_installed_module_copy(self):
+        old = self.root / 'old/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
+        old.parent.mkdir(parents=True)
+        old.write_text('old module gmscore')
+        self.install_app('com.google.android.gms', 'base.apk', 'split_config.arm64_v8a.apk')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('split APKs, so it cannot be copied', result.stdout)
+        self.assertIn('Keeping the GmsCore copy of the installed module', result.stdout)
+        self.assertEqual((self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').read_text(), 'old module gmscore')
+
     def test_gmscore_that_is_not_installed_is_skipped(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('PrebuiltGmsCore', self.layout())
-        self.assertIn('GmsCore is not installed as an app', result.stdout)
+        self.assertIn('GmsCore is not installed as a single APK', result.stdout)
 
 
 if __name__ == '__main__':

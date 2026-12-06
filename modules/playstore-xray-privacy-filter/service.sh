@@ -47,22 +47,31 @@ setup_chain() {
         ipt "$1" -w -t "$2" -I OUTPUT 1 -j "$CHAIN"
 }
 
+# Appends a rule to this module's chain unless it is there, so a retry adds
+# only the rules that failed before.
+add_rule() {
+    BIN=$1 TABLE=$2
+    shift 2
+    "$BIN" -w -t "$TABLE" -C "$CHAIN" "$@" 2>/dev/null ||
+        ipt "$BIN" -w -t "$TABLE" -A "$CHAIN" "$@"
+}
+
 add_uid_rules() {
     # Default-deny: the UID may only reach the local Xray listeners. The filter
     # table sees packets after the nat REDIRECT below, so redirected traffic
     # passes, while all other traffic, including any IPv6 or UDP, is rejected.
     # If Xray is not running, the redirected traffic fails too.
-    ipt iptables -w -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables filter -m owner --uid-owner "$1" \
         -p tcp -d 127.0.0.1 --dport 12345 -j RETURN
-    ipt iptables -w -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables filter -m owner --uid-owner "$1" \
         -p udp -d 127.0.0.1 --dport 10853 -j RETURN
-    ipt iptables -w -A "$CHAIN" -m owner --uid-owner "$1" -j REJECT
-    ipt ip6tables -w -A "$CHAIN" -m owner --uid-owner "$1" -j REJECT
+    add_rule iptables filter -m owner --uid-owner "$1" -j REJECT
+    add_rule ip6tables filter -m owner --uid-owner "$1" -j REJECT
 
     # IPv4 TCP and plain DNS -> Xray.
-    ipt iptables -w -t nat -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables nat -m owner --uid-owner "$1" \
         -p tcp -j REDIRECT --to-ports 12345
-    ipt iptables -w -t nat -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables nat -m owner --uid-owner "$1" \
         -p udp --dport 53 -j REDIRECT --to-ports 10853
 }
 
@@ -92,9 +101,18 @@ filter_app_id() {
     for U in $(user_ids); do
         TARGET=$((U * 100000 + $1))
         case "$FILTERED" in *" $TARGET "*) continue ;; esac
+        # Remember the UID only once all its rules are in, so the watchdog
+        # retries the rest.
+        WAS_FAILED=$FAILED
+        FAILED=0
         add_uid_rules "$TARGET"
-        FILTERED="$FILTERED$TARGET "
-        log "blocking Play Store UID=$TARGET of user $U from $2"
+        if [ "$FAILED" = 0 ]; then
+            FILTERED="$FILTERED$TARGET "
+            log "blocking Play Store UID=$TARGET of user $U from $2"
+        else
+            log "ERROR rules for Play Store UID=$TARGET of user $U are incomplete; retrying"
+        fi
+        [ "$WAS_FAILED" = 0 ] || FAILED=1
     done
 }
 

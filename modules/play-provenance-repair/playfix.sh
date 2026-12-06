@@ -29,8 +29,9 @@ trap 'exit 130' INT TERM
 
 # Takes the optional user argument of a command. Defaults to the main user.
 set_user() {
+    # Android reads 010 as user 10, but its data is in /data/user/10.
     case "${1:-0}" in
-        *[!0-9]*) fail "Invalid user ID: $1" ;;
+        *[!0-9]*|0?*) fail "Invalid user ID: $1" ;;
     esac
     USER_ID="${1:-0}"
 }
