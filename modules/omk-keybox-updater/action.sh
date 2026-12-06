@@ -2,7 +2,9 @@
 sh "${0%/*}/update.sh"
 status=$?
 
-# APatch and KernelSU close the output as soon as the action succeeds.
-printf '\nPress Enter to close... '
-IFS= read -r _unused || sleep 20
+# APatch closes the output as soon as an action succeeds, so keep it readable
+# there. KernelSU and KernelSU Next keep it open. Don't wait for
+# input: managers run actions in a root shell whose stdin never sends any, and
+# KernelSU Next blocks Back until the action exits.
+[ "$APATCH" != true ] || sleep 20
 exit "$status"

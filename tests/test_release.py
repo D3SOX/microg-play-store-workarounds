@@ -65,12 +65,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_archive_names_follow_metadata_and_only_zips_are_emitted(self):
         set_prop(self.root, 'play-provenance-repair', 'version', '9.8.7')
-        xray = (self.root / 'modules/playstore-xray-privacy-filter/module.prop').read_text()
-        xray_version = next(line.split('=', 1)[1] for line in xray.splitlines()
-                            if line.startswith('version='))
-        base = (self.root / 'modules/playstore-base/module-src/module.prop').read_text()
-        base_version = next(line.split('=', 1)[1] for line in base.splitlines()
-                            if line.startswith('version='))
+        def version(module):
+            prop = (self.root / 'modules' / module / 'module.prop').read_text()
+            return next(line.split('=', 1)[1] for line in prop.splitlines()
+                        if line.startswith('version='))
+        omk_version = version('omk-keybox-updater')
+        xray_version = version('playstore-xray-privacy-filter')
+        base_version = version('playstore-base/module-src')
         # Local build output must never reach release archives.
         (self.root / 'modules/playstore-base/playstore_base.zip').write_text('apk inside')
         (self.root / 'modules/playstore-base/module-src/system/product/priv-app/FakeStore/FakeStore.apk').write_text('apk')
@@ -78,7 +79,7 @@ class ReleaseTests(unittest.TestCase):
         result = build(self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         files = sorted(p.name for p in (self.root / 'dist').iterdir())
-        self.assertEqual(files, ['omk_keybox_updater-v1.1.zip',
+        self.assertEqual(files, [f'omk_keybox_updater-v{omk_version}.zip',
                                 'play_provenance_repair-v9.8.7.zip',
                                 f'playstore_base-v{base_version}.zip',
                                 'playstore_base_module_source.zip',
