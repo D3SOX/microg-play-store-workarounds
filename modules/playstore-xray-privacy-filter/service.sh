@@ -16,6 +16,7 @@ CHAIN="playstore_xray"
 
 DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
 DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
+PAUSED="/dev/playstore_xray_privacy_filter.paused"
 
 # How often to check that Xray still runs, and the longest wait after restarts.
 WATCH_SECONDS=30
@@ -190,12 +191,20 @@ else
     log "WARNING boot completion not observed; device-idle whitelist unchanged"
 fi
 
+# Turn the filter back on when a pause from the Action button (toggle.sh) ends.
+#
 # The rules send all Play Store traffic to Xray, so without Xray the Play Store,
 # and Play Integrity with it, has no network until the next reboot. Restart
 # Xray when it exits, waiting twice as long after each restart that does not
 # last, so a broken binary does not fill the log.
 DELAY="$WATCH_SECONDS"
-while sleep "$DELAY"; do
+WAITED=0
+while sleep "$WATCH_SECONDS"; do
+    [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
+
+    WAITED=$((WAITED + WATCH_SECONDS))
+    [ "$WAITED" -ge "$DELAY" ] || continue
+    WAITED=0
     PID="$(cat "$PIDFILE" 2>/dev/null)"
     if [ -n "$PID" ] && [ "$(readlink "/proc/$PID/exe" 2>/dev/null)" = "$XRAY" ]; then
         DELAY="$WATCH_SECONDS"

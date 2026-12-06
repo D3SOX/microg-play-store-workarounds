@@ -6,6 +6,10 @@ import tempfile
 import time
 import unittest
 
+def uptime():
+    return int(float(Path('/proc/uptime').read_text().split()[0]))
+
+
 MODULE = Path(__file__).resolve().parents[1] / 'modules/playstore-xray-privacy-filter'
 UID = '10144'
 
@@ -20,18 +24,23 @@ class PrivacyFilterTests(unittest.TestCase):
         self.state = self.root / 'state'
         self.moddir = self.root / 'module'
         (self.moddir / 'bin').mkdir(parents=True)
-        for name in ('service.sh', 'uninstall.sh'):
+        self.paused = self.root / 'paused'
+        for name in ('service.sh', 'uninstall.sh', 'toggle.sh'):
             script = (MODULE / name).read_text()
             for old, new in (('/data/adb/playstore_xray_privacy_filter', self.state),
                              ('/dev/playstore_xray_privacy_filter.xray.pid', self.root / 'xray.pid'),
+                             ('/dev/playstore_xray_privacy_filter.paused', self.paused),
+                             ('/dev/playstore_xray_privacy_filter.lock', self.root / 'lock'),
                              ('/data/system/packages.list', self.root / 'packages.list')):
                 script = script.replace(old, str(new))
             (self.moddir / name).write_text(script)
-        # Boot waits return at once. The watchdog's waits (30 seconds and
-        # longer) are recorded, and the one after watch_limit ends its loop.
+        # Boot waits return at once. The watchdog's 30-second ticks are
+        # recorded, also in the boot log, and the one after watch_limit ends
+        # its loop.
         (self.root / 'bashenv').write_text(f'''sleep() {{
   [ "$1" -lt 30 ] && return 0
   echo "$1" >> "{self.root / 'watch'}"
+  echo tick >> "{self.state / 'boot.log'}"
   [ "$(wc -l < "{self.root / 'watch'}")" -le "$(cat "{self.root / 'watch_limit'}" 2>/dev/null || echo 0)" ]
 }}
 ''')
@@ -40,7 +49,7 @@ class PrivacyFilterTests(unittest.TestCase):
         self.mock(self.moddir / 'bin/xray', 'exit 0')
         for name in ('iptables', 'ip6tables'):
             self.mock(self.bin / name, f'''echo "{name} $*" >> "{self.root / 'rules'}"
-case "$*" in *" -C "*|*" -D "*) exit 1 ;; esac
+case "$*" in *" -C OUTPUT "*) [ -f "{self.root / 'hooked'}" ] || exit 1 ;; *" -C "*|*" -D "*) exit 1 ;; esac
 [ -f "{self.root / 'fail'}" ] && echo "$*" | grep -qf "{self.root / 'fail'}" && exit 1
 exit 0''')
         self.mock(self.bin / 'ss', f'cat "{self.root / "listening"}" 2>/dev/null')
@@ -50,7 +59,7 @@ exit 0''')
 esac''')
         self.mock(self.bin / 'pm', f'echo "$*" >> "{self.root / "pm.log"}"')
         self.mock(self.bin / 'getprop', 'echo 1')
-        self.mock(self.bin / 'dumpsys', 'echo false')
+        self.mock(self.bin / 'dumpsys', f'echo "$*" >> "{self.root / "dumpsys.log"}"; echo false')
         (self.root / 'packages.list').write_text(f'com.android.vending {UID} 0 /data/user/0/x platform 3003 0 1\n')
 
     def mock(self, path, body):
@@ -85,11 +94,14 @@ esac''')
 
     def test_restarts_xray_with_growing_delays(self):
         self.mock(self.moddir / 'bin/xray', f'echo started >> "{self.root / "starts"}"')
-        (self.root / 'watch_limit').write_text('8')
+        (self.root / 'watch_limit').write_text('247')
         result = self.run_script('service.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.watch_delays(), [30, 60, 120, 240, 480, 960, 1920, 3600, 3600])
-        self.assertEqual(self.bootlog().count('is not running; restarting'), 8)
+        self.assertEqual(set(self.watch_delays()), {30})
+        # Ticks of 30 seconds between restarts: 30 seconds doubling up to an hour.
+        log = self.bootlog().split('rules installed', 1)[1]
+        gaps = [part.count('tick') for part in log.split('is not running; restarting')[:-1]]
+        self.assertEqual(gaps, [1, 2, 4, 8, 16, 32, 64, 120])
         starts = self.root / 'starts'
         for _ in range(100):
             if starts.exists() and len(starts.read_text().split()) == 9:
@@ -172,6 +184,118 @@ esac''')
         self.assertIn('could not query Play Store DownloadService', self.bootlog())
         self.assertFalse((self.root / 'pm.log').exists())
 
+
+    def run_toggle(self, *args):
+        return subprocess.run(['sh', str(self.moddir / 'toggle.sh'), *args], env=self.env,
+                              capture_output=True, text=True)
+
+    def mark_download_service(self):
+        self.state.mkdir(exist_ok=True)
+        (self.state / 'downloadservice_disabled_by_module').touch()
+
+    def test_action_pauses_active_filter(self):
+        (self.root / 'hooked').touch()
+        self.mark_download_service()
+        result = self.run_toggle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Privacy filter paused', result.stdout)
+        self.assertAlmostEqual(int(self.paused.read_text()), uptime() + 600, delta=10)
+        rules = self.rules()
+        for rule in ('iptables -w -t filter -D OUTPUT -j playstore_xray',
+                     'ip6tables -w -t filter -D OUTPUT -j playstore_xray',
+                     'iptables -w -t nat -D OUTPUT -j playstore_xray'):
+            self.assertIn(rule + '\n', rules)
+        self.assertNotIn('-I OUTPUT', rules)
+        self.assertIn('enable --user 0 com.android.vending/', (self.root / 'pm.log').read_text())
+        self.assertIn('whitelist +com.android.vending', (self.root / 'dumpsys.log').read_text())
+        self.assertIn('paused for 600 seconds', self.bootlog())
+
+    def test_pause_leaves_download_service_alone_if_module_did_not_disable_it(self):
+        (self.root / 'hooked').touch()
+        self.run_toggle()
+        self.assertTrue(self.paused.exists())
+        self.assertFalse((self.root / 'pm.log').exists())
+
+    def test_action_refuses_to_pause_inactive_filter(self):
+        result = self.run_toggle()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not active', result.stdout)
+        self.assertFalse(self.paused.exists())
+        self.assertFalse((self.root / 'pm.log').exists())
+
+    def test_action_resumes_paused_filter(self):
+        self.mark_download_service()
+        self.paused.write_text(f'{uptime() + 600}\n')
+        result = self.run_toggle()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('on again', result.stdout)
+        self.assertFalse(self.paused.exists())
+        rules = self.rules()
+        for rule in ('iptables -w -t filter -I OUTPUT 1 -j playstore_xray',
+                     'ip6tables -w -t filter -I OUTPUT 1 -j playstore_xray',
+                     'iptables -w -t nat -I OUTPUT 1 -j playstore_xray'):
+            self.assertIn(rule + '\n', rules)
+        self.assertIn('disable --user 0 com.android.vending/', (self.root / 'pm.log').read_text())
+        self.assertIn('whitelist -com.android.vending', (self.root / 'dumpsys.log').read_text())
+
+    def test_failed_download_service_enable_keeps_filter_on(self):
+        (self.root / 'hooked').touch()
+        self.mark_download_service()
+        self.mock(self.bin / 'pm', 'exit 1')
+        result = self.run_toggle()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('filter stays on', result.stdout)
+        self.assertFalse(self.paused.exists())
+        self.assertFalse((self.root / 'rules').read_text().count(' -D '))
+
+    def test_changes_nothing_without_lock(self):
+        (self.root / 'hooked').touch()
+        self.mock(self.bin / 'flock', 'exit 1')
+        result = self.run_toggle()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('nothing changed', result.stdout)
+        self.assertFalse(self.paused.exists())
+
+        self.paused.write_text('0\n')
+        for args in ((), ('resume',)):
+            result = self.run_toggle(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(self.paused.exists())
+        self.assertFalse((self.root / 'rules').exists())
+
+    def test_unreadable_resume_time_ends_pause(self):
+        self.state.mkdir()
+        self.paused.write_text('')
+        self.run_toggle('resume')
+        self.assertFalse(self.paused.exists())
+        self.assertIn('resumed', self.bootlog())
+
+    def test_failed_resume_stays_paused(self):
+        self.paused.write_text(f'{uptime() + 600}\n')
+        (self.root / 'fail').write_text('-I OUTPUT\n')
+        result = self.run_toggle()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Reboot', result.stdout)
+        self.assertTrue(self.paused.exists())
+
+    def test_resume_command_does_nothing_unless_paused(self):
+        result = self.run_toggle('resume')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / 'rules').exists())
+
+    def test_watchdog_resumes_when_pause_ends(self):
+        self.mark_download_service()
+        self.paused.write_text(f'{uptime() + 600}\n')
+        (self.root / 'watch_limit').write_text('2')
+        self.run_script('service.sh')
+        self.assertTrue(self.paused.exists())
+        self.assertNotIn('resumed', self.bootlog())
+
+        self.paused.write_text(f'{uptime() - 1}\n')
+        (self.root / 'watch').unlink()
+        self.run_script('service.sh')
+        self.assertFalse(self.paused.exists())
+        self.assertIn('resumed', self.bootlog())
 
 if __name__ == '__main__':
     unittest.main()

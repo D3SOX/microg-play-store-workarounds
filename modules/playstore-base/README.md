@@ -228,7 +228,11 @@ The module does this at every boot. Check it with:
 adb shell "su -c 'dumpsys deviceidle whitelist =com.android.vending'"
 ```
 
-It should print `true`. With the privacy filter enabled, it prints `false` on purpose. The filter disables `DownloadService` and removes the entry, and this module does not add it back.
+It should print `true`. With the privacy filter enabled, it prints `false` on purpose. The filter disables `DownloadService` and removes the entry, and this module does not add it back. While the filter is [paused](../playstore-xray-privacy-filter/README.md#pause-to-install-apps), it prints `true`. If downloads stay pending then, check that `DownloadService` is enabled, because the pause re-enables it only if the filter disabled it:
+
+```bash
+adb shell "su -c 'pm enable --user 0 com.android.vending/com.google.android.finsky.downloadservice.DownloadService'"
+```
 
 ## Uninstall
 
