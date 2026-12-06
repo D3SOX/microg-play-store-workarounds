@@ -248,20 +248,20 @@ esac''')
         self.assertFalse(self.paused.exists())
         self.assertFalse((self.root / 'rules').read_text().count(' -D '))
 
-    def test_pause_needs_lock_but_resume_does_not(self):
+    def test_changes_nothing_without_lock(self):
         (self.root / 'hooked').touch()
         self.mock(self.bin / 'flock', 'exit 1')
         result = self.run_toggle()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('filter stays on', result.stdout)
+        self.assertIn('nothing changed', result.stdout)
         self.assertFalse(self.paused.exists())
-        self.assertFalse((self.root / 'rules').exists())
 
-        self.paused.write_text(f'{uptime() + 600}\n')
-        result = self.run_toggle()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('on again', result.stdout)
-        self.assertFalse(self.paused.exists())
+        self.paused.write_text('0\n')
+        for args in ((), ('resume',)):
+            result = self.run_toggle(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(self.paused.exists())
+        self.assertFalse((self.root / 'rules').exists())
 
     def test_unreadable_resume_time_ends_pause(self):
         self.state.mkdir()

@@ -81,11 +81,13 @@ resume() {
 }
 
 # One change at a time, so a resume from the watchdog cannot remove the marker
-# of a pause that started after it. Without the lock, never pause, only turn
-# the filter back on, which is always safe.
+# of a pause that started after it. A pause needs the lock to start, and a
+# reboot ends it, so giving up without the lock never leaves the filter off.
 exec 9>"$LOCK"
-LOCKED=1
-flock 9 || LOCKED=0
+if ! flock 9; then
+    echo "Could not lock $LOCK, so nothing changed."
+    exit 1
+fi
 
 case "$1" in
     resume)
@@ -94,14 +96,5 @@ case "$1" in
         UNTIL="$(cat "$PAUSED" 2>/dev/null)"
         [ "$(uptime_seconds)" -lt "${UNTIL:-0}" ] 2>/dev/null || resume
         ;;
-    *)
-        if [ -f "$PAUSED" ]; then
-            resume
-        elif [ "$LOCKED" = "1" ]; then
-            pause
-        else
-            echo "Could not lock $LOCK, so the filter stays on."
-            exit 1
-        fi
-        ;;
+    *) if [ -f "$PAUSED" ]; then resume; else pause; fi ;;
 esac
