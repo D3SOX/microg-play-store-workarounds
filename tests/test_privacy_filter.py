@@ -197,10 +197,11 @@ esac''')
 case "$*" in *" -C "*|*" -D "*) exit 1 ;; esac
 case "$*" in *"-A playstore_xray"*) [ -f "{self.root / 'watch'}" ] || exit 1 ;; esac
 exit 0''')
-        # IPv4 -C finds the rules that were appended before.
+        # IPv4 -C finds the rules that were added before, by -A or -I.
         self.mock(self.bin / 'iptables', f'''echo "iptables $*" >> "{self.root / 'rules'}"
 case "$*" in *" -C OUTPUT "*|*" -D "*) exit 1 ;; esac
-case "$*" in *" -C "*) grep -qxF "iptables $(echo "$*" | sed 's/ -C / -A /')" "{self.root / 'rules'}" ;; esac''')
+case "$*" in *" -C "*) grep -qxF -e "$(echo "$*" | sed 's/ -C / X /')" "{self.root / 'added'}"; exit ;; esac
+echo "$*" | sed 's/ -[AI] / X /' >> "{self.root / 'added'}"''')
         self.run_script('service.sh')
         log = self.bootlog()
         self.assertIn(f'rules for Play Store UID={UID} of user 0 are incomplete', log)
@@ -209,6 +210,9 @@ case "$*" in *" -C "*) grep -qxF "iptables $(echo "$*" | sed 's/ -C / -A /')" "{
         rules = self.rules()
         self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
         self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 1)
+        for port in (12345, 10853):
+            self.assertEqual(len([r for r in rules.splitlines()
+                                  if f'-I playstore_xray -m owner --uid-owner {UID} ' in r and f'--dport {port}' in r]), 1)
 
     def test_retried_listener_exception_stays_before_reject(self):
         # The TCP exception fails until the first watchdog tick, while REJECT
