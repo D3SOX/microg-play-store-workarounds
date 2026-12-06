@@ -10,17 +10,17 @@ With the filter enabled:
 - Play Integrity, licensing, and app recognition keep working.
 - Aurora Store and all other apps keep normal networking. The filter does not use Android's VPN slot.
 
-It filters only the Play Store of the main Android user (user 0). Work profiles and secondary users are not filtered.
+It filters the Play Store of every Android user, including work profiles, Private space, and secondary users.
 
 ## How it works
 
-At the start of `service.sh`, before Xray starts and before the Play Store can run, the module reads the Play Store's UID from `/data/system/packages.list`. It adds rules for that UID to its own `playstore_xray` chains at the top of `OUTPUT`:
+At the start of `service.sh`, before Xray starts and before the Play Store can run, the module reads the Play Store's app ID from `/data/system/packages.list` and the Android users from `/data/system/users`. Each user's Play Store has its own UID, the user ID times 100000 plus the app ID. For example, the Play Store of Private space (user 10) has UID `1010231` when the app ID is `10231`. The module adds rules for the UID of every user to its own `playstore_xray` chains at the top of `OUTPUT`, also for users that do not have the Play Store yet:
 
 - IPv4 TCP goes to the local Xray listener on `127.0.0.1:12345`.
 - DNS (UDP port 53) goes to the local Xray DNS listener on `127.0.0.1:10853`.
 - Everything else is rejected, including QUIC and other UDP, ICMP, and all IPv6.
 
-Once PackageManager is up, the module checks the UID again and also blocks the new UID if it changed. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
+Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. Every 30 seconds, it adds rules for users created since boot. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
 
 Xray lets TLS connections through to these hosts and drops all other Play Store TCP traffic:
 
@@ -32,7 +32,7 @@ remoteprovisioning.googleapis.com
 ```
 
 ```text
-com.android.vending (user 0)
+com.android.vending (all users)
     IPv6, ICMP, UDP except 53  ->  REJECT
     UDP 53                     ->  Xray DNS :10853
     TCP                        ->  Xray :12345
@@ -53,7 +53,7 @@ playstoregatewayadapter-pa.googleapis.com
 prod-lt-playstoregatewayadapter-pa.googleapis.com
 ```
 
-The module also disables the Play Store's `com.google.android.finsky.downloadservice.DownloadService` for user 0 and removes the Play Store from the device-idle whitelist. `playstore-base` normally adds that entry so downloads work, and it skips it while this module is enabled. `IntegrityService` stays enabled.
+The module also disables the Play Store's `com.google.android.finsky.downloadservice.DownloadService` for each user that has the Play Store, and removes the Play Store from the device-idle whitelist. `playstore-base` normally adds that entry so downloads work, and it skips it while this module is enabled. `IntegrityService` stays enabled.
 
 The allowlist comes from observed traffic. Google may need other hosts in the future.
 
@@ -71,7 +71,7 @@ While the filter is paused, the Play Store can update every app it is allowed to
 
 ## Verify
 
-Run these commands on the phone, in a terminal app or after `adb shell`. After a reboot, check the boot log. It should show the Play Store UID and `rules installed`:
+Run these commands on the phone, in a terminal app or after `adb shell`. After a reboot, check the boot log. It should show the Play Store UID of each user and `rules installed`:
 
 ```sh
 su -c 'cat /data/adb/playstore_xray_privacy_filter/boot.log'
@@ -98,7 +98,7 @@ Check that the device-idle entry is gone. This should print `false`:
 su -c 'dumpsys deviceidle whitelist =com.android.vending'
 ```
 
-Check that `DownloadService` is disabled. This should print `No services found`:
+Check that `DownloadService` is disabled. This should print `No services found`. For another user, replace `0` with its ID from `pm list users`:
 
 ```sh
 su -c 'cmd package query-services --brief --components --user 0 --query-flags 786432 -n com.android.vending/com.google.android.finsky.downloadservice.DownloadService'
@@ -115,8 +115,8 @@ These boot log messages point to a problem:
 | `xray did not listen on 127.0.0.1:12345; Play Store traffic stays blocked` | Xray did not start, so the Play Store has no network access and Integrity checks fail. Reinstall the module to restore the Xray binary. |
 | `xray pid=... is not running; restarting` | Xray exited, and the module started it again. If this repeats, reinstall the module to restore the Xray binary. |
 | `ERROR failed: ...` and `filtering is incomplete` | A firewall command failed, and some Play Store traffic may not be filtered. The log shows the failing command. |
-| `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store for the main user. |
-| `could not query Play Store DownloadService` | The module could not tell whether `DownloadService` is enabled and left it unchanged. |
+| `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store. |
+| `could not query Play Store DownloadService of user ...` | The module could not tell whether `DownloadService` is enabled for that user and left it unchanged. |
 | `could not turn the filter back on` | A pause ended, but a firewall command failed, so filtering may be incomplete. The module tries again every 30 seconds. Reboot to restore it. |
 
 Versions before 1.5 checked `DownloadService` before user 0 was unlocked. Android hid the service from that check, so the module logged `Play Store DownloadService already disabled` and left it enabled. The first boot with 1.5 disables it.
@@ -125,9 +125,9 @@ If Integrity fails only while the module is enabled and the log shows no errors,
 
 ## Uninstall
 
-Remove the module in your root manager and reboot. The uninstall script removes the `playstore_xray` chains and stops only the Xray process this module started. If the module disabled `DownloadService`, the script re-enables it once boot completes and then deletes `/data/adb/playstore_xray_privacy_filter`. If re-enabling fails, that directory stays.
+Remove the module in your root manager and reboot. The uninstall script removes the `playstore_xray` chains and stops only the Xray process this module started. If the module disabled `DownloadService`, the script re-enables it for each user once boot completes and then deletes `/data/adb/playstore_xray_privacy_filter`. If re-enabling fails, that directory stays.
 
-If downloads still fail after you uninstall the module, re-enable the service yourself:
+If downloads still fail after you uninstall the module, re-enable the service yourself. For another user, replace `0` with its ID:
 
 ```sh
 su -c 'pm enable --user 0 com.android.vending/com.google.android.finsky.downloadservice.DownloadService'

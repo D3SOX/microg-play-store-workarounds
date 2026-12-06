@@ -23,6 +23,12 @@ uptime_seconds() {
     echo "${UPTIME%%.*}"
 }
 
+# Users whose DownloadService service.sh disabled. Empty means user 0.
+download_users() {
+    [ -f "$DOWNLOAD_MARKER" ] || return 0
+    if [ -s "$DOWNLOAD_MARKER" ]; then cat "$DOWNLOAD_MARKER"; else echo 0; fi
+}
+
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$BOOTLOG"
 }
@@ -38,13 +44,16 @@ pause() {
         echo "Could not record the pause, so the filter stays on."
         return 1
     fi
-    if [ -f "$DOWNLOAD_MARKER" ] &&
-            ! pm enable --user 0 "$DOWNLOAD_COMPONENT" >/dev/null 2>&1; then
+    for U in $(download_users); do
+        pm enable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1 && continue
+        for E in $(download_users); do
+            pm disable --user "$E" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1
+        done
         rm -f "$PAUSED"
-        log "ERROR could not enable Play Store DownloadService; not paused"
+        log "ERROR could not enable Play Store DownloadService of user $U; not paused"
         echo "Could not enable the Play Store's DownloadService, so the filter stays on."
         return 1
-    fi
+    done
     for SPEC in $TABLES; do
         while "${SPEC%:*}" -w -t "${SPEC#*:}" -D OUTPUT -j "$CHAIN" 2>/dev/null; do :; done
     done
@@ -74,7 +83,9 @@ resume() {
         return 1
     fi
     rm -f "$PAUSED"
-    [ ! -f "$DOWNLOAD_MARKER" ] || pm disable --user 0 "$DOWNLOAD_COMPONENT" >/dev/null 2>&1
+    for U in $(download_users); do
+        pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1
+    done
     dumpsys deviceidle whitelist -com.android.vending >/dev/null 2>&1
     log "resumed"
     echo "Privacy filter is on again."
@@ -83,18 +94,21 @@ resume() {
 # One change at a time, so a resume from the watchdog cannot remove the marker
 # of a pause that started after it. A pause needs the lock to start, and a
 # reboot ends it, so giving up without the lock never leaves the filter off.
-exec 9>"$LOCK"
-if ! flock 9; then
-    echo "Could not lock $LOCK, so nothing changed."
-    exit 1
-fi
+# Open the lock for a command group: Android's mksh closes a descriptor that
+# exec opens before it runs flock.
+{
+    if ! flock 9; then
+        echo "Could not lock $LOCK, so nothing changed."
+        exit 1
+    fi
 
-case "$1" in
-    resume)
-        # A missing or unreadable resume time also ends the pause.
-        [ -f "$PAUSED" ] || exit 0
-        UNTIL="$(cat "$PAUSED" 2>/dev/null)"
-        [ "$(uptime_seconds)" -lt "${UNTIL:-0}" ] 2>/dev/null || resume
-        ;;
-    *) if [ -f "$PAUSED" ]; then resume; else pause; fi ;;
-esac
+    case "$1" in
+        resume)
+            # A missing or unreadable resume time also ends the pause.
+            [ -f "$PAUSED" ] || exit 0
+            UNTIL="$(cat "$PAUSED" 2>/dev/null)"
+            [ "$(uptime_seconds)" -lt "${UNTIL:-0}" ] 2>/dev/null || resume
+            ;;
+        *) if [ -f "$PAUSED" ]; then resume; else pause; fi ;;
+    esac
+} 9>"$LOCK"
