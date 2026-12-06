@@ -82,8 +82,12 @@ resume() {
 
 # One change at a time, so a resume from the watchdog cannot remove the marker
 # of a pause that started after it.
+# Without the lock, only turn the filter back on, which is always safe.
 exec 9>"$LOCK"
-flock 9
+if ! flock 9 && [ "$1" != resume ] && [ ! -f "$PAUSED" ]; then
+    echo "Could not lock $LOCK, so the filter stays on."
+    exit 1
+fi
 
 case "$1" in
     resume)
