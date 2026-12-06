@@ -7,8 +7,10 @@ GMS_PERMS="$MODPATH/system/product/etc/permissions/privapp-permissions-playstore
 # The GmsCore copy of the installed module, if it has one.
 OLD_GMS_APK="/data/adb/modules/playstore_base/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
 APKSIG="$MODPATH/apksig.awk"
-# SHA-256 of the certificate that signs Google's Play Store.
+# SHA-256 of the certificates that sign Google's Play Store and microG's
+# GmsCore.
 PLAY_SIGNER="7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053"
+MICROG_SIGNER="9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165"
 
 export LC_ALL=C
 
@@ -22,8 +24,9 @@ installed_apk() {
 }
 
 # Prints the SHA-256 of the APK's signing certificate, read from its v3 or v2
-# signature block. This does not check the signature itself. Android does that
-# when it installs the APK and when it scans the module's copy at boot.
+# signature block. This does not check the signature itself, so it only tells
+# the right app from the wrong one, such as microG Companion. Android verified
+# an installed APK when it installed it. Check a bundled APK with apksigner.
 apk_signer() {
     apk_size=$(wc -c < "$1") || return 1
     apk_tail=65557
@@ -93,10 +96,20 @@ else
     # has no update, keep the copy of the installed module.
     SRC=$(installed_apk com.google.android.gms)
     case $SRC in
-        /data/app/*) ;;
+        /data/app/*)
+            # Google Play Services must not become privileged with microG's
+            # allowlist.
+            if [ "$(apk_signer "$SRC")" != "$MICROG_SIGNER" ]; then
+                ui_print "- The installed GmsCore is not signed by microG. Skipping it."
+                ui_print "  To add another build, pass its APK to build-module.sh."
+                SRC=""
+            fi
+            ;;
         *) SRC=$OLD_GMS_APK ;;
     esac
-    if [ -f "$SRC" ]; then
+    if [ -z "$SRC" ]; then
+        :
+    elif [ -f "$SRC" ]; then
         ui_print "- Copying the installed GmsCore from"
         ui_print "  $SRC"
         mkdir -p "$APPS/PrebuiltGmsCore"

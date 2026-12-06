@@ -35,7 +35,7 @@ su -c '/data/adb/modules/play_provenance_repair/playfix.sh users'
 su -c '/data/adb/modules/play_provenance_repair/playfix.sh play-uid [USER]'
 ```
 
-`USER` is an Android user ID from `users`. It defaults to 0, the main user. `apps` prints each user-installed app with its installer, separated by a tab.
+`USER` is an Android user ID from `users`. It defaults to 0, the main user. Android keeps one installer and initiator per app, shared by every user that has it, so a repair in one user also changes them for the others. `apps` prints each user-installed app with its installer, separated by a tab.
 
 The module's Action button shows these commands.
 

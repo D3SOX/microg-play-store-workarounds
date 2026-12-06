@@ -195,8 +195,8 @@ repair_pkg() {
         say
         say "PackageManager provenance is already fully attributed to Google Play."
         say "No in-place reinstall is needed."
-        am force-stop "$PKG" >/dev/null 2>&1 || true
-        am force-stop "$PLAY_PKG" >/dev/null 2>&1 || true
+        am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1 || true
+        am force-stop --user "$USER_ID" "$PLAY_PKG" >/dev/null 2>&1 || true
         say "SUCCESS"
         return 0
     fi
@@ -257,8 +257,8 @@ repair_pkg() {
     SESSION=""
     sleep 2
 
-    am force-stop "$PKG" >/dev/null 2>&1 || true
-    am force-stop "$PLAY_PKG" >/dev/null 2>&1 || true
+    am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1 || true
+    am force-stop --user "$USER_ID" "$PLAY_PKG" >/dev/null 2>&1 || true
 
     say
     say "reinstallCompleted=true"
@@ -319,7 +319,7 @@ clear_efuse() {
     # Check before stopping the app, then again once it is stopped, so it
     # cannot swap its files for symlinks between these checks and the write.
     check_efuse_true
-    am force-stop "$PKG" >/dev/null 2>&1 || true
+    am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1 || true
     check_efuse_true
 
     say "Package: $PKG"
@@ -335,7 +335,7 @@ clear_efuse() {
     MODE="$(stat -c '%a' "$EFUSE_FILE")" || fail "Could not read preference file mode"
     mkdir -p "$BACKUP_DIR" || fail "Could not create $BACKUP_DIR"
     chmod 0700 "$BACKUP_DIR" || fail "Could not restrict $BACKUP_DIR"
-    BACKUP="$BACKUP_DIR/${PKG}.$(basename "$EFUSE_FILE").$(date +%Y%m%d%H%M%S)"
+    BACKUP="$BACKUP_DIR/${PKG}.user${USER_ID}.$(basename "$EFUSE_FILE").$(date +%Y%m%d%H%M%S)"
     cp "$EFUSE_FILE" "$BACKUP" || fail "Could not create backup: $BACKUP"
     [ "$(get_efuse_state "$BACKUP")" = "true" ] || fail "Preference changed while creating the backup."
 

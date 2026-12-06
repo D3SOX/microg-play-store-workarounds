@@ -155,5 +155,20 @@ test('a batch repairs every selected app, keeps going after a failure, and keeps
   expect(element('batchOut1').textContent).toContain('transcript of b.app');
   expect(element('batchSummary').textContent).toStartWith('1 repaired, 1 need a check, 1 failed.');
   expect([...api.picked]).toEqual(['b.app', 'c.app']);
+});
+
+test('a batch stops when a repair is still running', async () => {
+  const launched = [];
+  let time = 0;
+  const { api, element } = harness(async command => {
+    if (command.includes('& echo $!')) { launched.push(command); return reply('123'); }
+    if (command.includes('alive=1')) return reply('rc=pending\nalive=1\n');
+    return reply();
+  }, { now: () => (time += 60 * 1000) });
+  ['a.app', 'b.app'].forEach(p => api.picked.add(p));
+  await api.repairPicked();
+  expect(launched.length).toBe(1);
+  expect(element('batchStatus1').textContent).toBe('Skipped');
+  expect(element('batchOut0').textContent).toContain('still running');
   expect(element('repairSelectedBtn').disabled).toBe(false);
 });

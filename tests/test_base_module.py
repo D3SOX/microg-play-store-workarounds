@@ -157,6 +157,8 @@ class CustomizeTests(unittest.TestCase):
         script = (SRC / 'customize.sh').read_text()
         script = script.replace('7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053',
                                 hashlib.sha256(GOOGLE_CERT).hexdigest())
+        script = script.replace('9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165',
+                                hashlib.sha256(OTHER_CERT).hexdigest())
         script = script.replace('/data/adb/modules/playstore_base', str(self.root / 'old'))
         script = script.replace('/data/app/', str(self.root / 'data/app') + '/')
         script = script.replace('/product/priv-app/FakeStore/FakeStore.apk', str(self.rom / 'FakeStore.apk'))
@@ -292,6 +294,15 @@ class CustomizeTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').read_bytes(), old.read_bytes())
+
+    def test_installed_gmscore_not_signed_by_microg_is_skipped(self):
+        # Google Play Services in GmsCore's place must not become privileged.
+        self.install_app('com.google.android.gms', 'base.apk', schemes={V3: GOOGLE_CERT})
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('PrebuiltGmsCore', self.layout())
+        self.assertFalse(self.gms_perms.exists())
+        self.assertIn('not signed by microG', result.stdout)
 
     def test_gmscore_that_is_not_installed_is_skipped(self):
         result = self.install()

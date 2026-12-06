@@ -636,6 +636,11 @@
       `<span class="label">${escapeHtml(label)}</span><span class="pkg">${escapeHtml(pkg)}</span>`;
   }
 
+  // Android keeps one installer per app, shared by every user that has it.
+  function sharedNote() {
+    return users.length > 1 ? ' The installer also changes for other users that have the app.' : '';
+  }
+
   function nameText(pkg) {
     const label = labelOf(pkg);
     return label === pkg ? pkg : `${label} (${pkg})`;
@@ -885,7 +890,7 @@
     if (!selected || busy) return;
     const pkg = selected.pkg;
     if (!await askConfirm(`Repair ${labelOf(pkg)}?`,
-      `This sets Google Play as the installer of ${pkg}. If that is not enough, it reinstalls the app's current APKs as the Play Store. App data is kept.`)) return;
+      `This sets Google Play as the installer of ${pkg}. If that is not enough, it reinstalls the app's current APKs as the Play Store. App data is kept.${sharedNote()}`)) return;
 
     setBusy(true);
     const out = $('output');
@@ -947,7 +952,7 @@
     const pkgs = [...picked];
     const names = pkgs.map(nameText);
     if (!await askConfirm(`Repair ${pkgs.length} ${pkgs.length === 1 ? 'app' : 'apps'}?`,
-      'Each app gets Google Play as its installer, or is reinstalled from its current APKs as the Play Store. App data is kept. Only repair apps you own.',
+      `Each app gets Google Play as its installer, or is reinstalled from its current APKs as the Play Store. App data is kept. Only repair apps you own.${sharedNote()}`,
       names, `Repair ${pkgs.length}`)) return;
 
     setBusy(true);
@@ -994,6 +999,8 @@
         }
       } catch (e) {
         text += `\n\nERROR: ${e.message}`;
+        // A repair that is still running must not overlap the next one.
+        if (/still running/.test(e.message)) stopBatch = true;
         status.textContent = 'Failed';
         status.className = 'status bad';
         results.failed++;
@@ -1010,9 +1017,9 @@
     $('batchSummary').textContent = parts.join(', ') + '. Tap an app to see its transcript. Failed apps stay selected.';
     $('batchStopBtn').classList.add('hidden');
     toast(parts.join(', '));
-    setBusy(false);
     await refreshInstallers();
     if (selected) await refreshSelectedInfo(selected.pkg, 1).catch(() => {});
+    setBusy(false);
   }
 
   async function clearEfuseSelected() {

@@ -108,6 +108,8 @@ esac''')
 
     def test_repair_in_another_user_targets_that_user(self):
         self.needs_reinstall()
+        self.mock('am', f'''case "$*" in get-started-user-state*) echo RUNNING_UNLOCKED ;;
+ *) echo "$*" >> "{self.root / 'am.log'}" ;; esac''')
         self.mock('pm', f'''echo "$*" >> "{self.root / 'pm.log'}"
 case "$*" in *--user\\ 10*) echo package:{self.root}/installed/base.apk ;; esac''')
         self.mock('cmd', '''case "$*" in *--user\\ 10*) echo "package:com.android.vending uid:1010144" ;;
@@ -118,6 +120,8 @@ case "$*" in *--user\\ 10*) echo package:{self.root}/installed/base.apk ;; esac'
         su = (self.root / 'su.log').read_text()
         self.assertIn("1010144 -c cmd package install-create -r -i 'com.android.vending' --install-reason 4 --user '10'", su)
         self.assertIn('user=10\n', result.stdout)
+        self.assertNotIn('force-stop com.', (self.root / 'am.log').read_text())
+        self.assertIn('force-stop --user 10 com.android.vending', (self.root / 'am.log').read_text())
         self.assertNotIn('--user 0', (self.root / 'pm.log').read_text())
         # Not installed for the main user.
         result = self.run_tool('inspect')
@@ -228,6 +232,7 @@ esac''')
         self.assertIn('value="false"', pref.read_text())
         backups = list((self.root / 'adb/play_provenance_repair/backups').iterdir())
         self.assertEqual(len(backups), 1)
+        self.assertTrue(backups[0].name.startswith('com.anthropic.claude.user0.license.xml.'), backups[0].name)
         self.assertIn('value="true"', backups[0].read_text())
         self.assertEqual(list(prefs.glob('.playfix*')), [])
 
