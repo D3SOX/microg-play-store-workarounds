@@ -166,7 +166,8 @@ esac''')
             self.assertIn(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
             self.assertIn(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
             self.assertIn(f'-A playstore_xray -m owner --uid-owner {uid} -p tcp -j REDIRECT', rules)
-        self.assertEqual(rules.count('-A playstore_xray -m owner --uid-owner'), 18)
+        self.assertEqual(rules.count('-A playstore_xray -m owner --uid-owner'), 12)
+        self.assertEqual(rules.count('-I playstore_xray -m owner --uid-owner'), 6)
         self.assertIn('UID=1010144 of user 10 from packages.list', self.bootlog())
         pm = (self.root / 'pm.log').read_text()
         for user in (0, 10, 11):
@@ -208,6 +209,25 @@ case "$*" in *" -C "*) grep -qxF "iptables $(echo "$*" | sed 's/ -C / -A /')" "{
         rules = self.rules()
         self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
         self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 1)
+
+    def test_retried_listener_exception_stays_before_reject(self):
+        # The TCP exception fails until the first watchdog tick, while REJECT
+        # succeeds. The retry must not put the exception after REJECT.
+        self.add_users(0)
+        (self.root / 'watch_limit').write_text('1')
+        # -C finds the rules that were added successfully before.
+        self.mock(self.bin / 'iptables', f'''echo "iptables $*" >> "{self.root / 'rules'}"
+case "$*" in *" -C OUTPUT "*|*" -D "*) exit 1 ;; esac
+case "$*" in *" -C "*) grep -qxF -e "$(echo "$*" | sed 's/ -C / X /')" "{self.root / 'added'}"; exit ;; esac
+case "$*" in *"-I playstore_xray"*"--dport 12345 -j RETURN"*) [ -f "{self.root / 'watch'}" ] || exit 1 ;; esac
+echo "$*" | sed 's/ -[AI] / X /' >> "{self.root / 'added'}"''')
+        self.run_script('service.sh')
+        rules = self.rules()
+        tcp = f'iptables -w -t filter -I playstore_xray -m owner --uid-owner {UID} -p tcp -d 127.0.0.1 --dport 12345 -j RETURN'
+        self.assertEqual(rules.count(tcp), 2)
+        self.assertNotIn('-A playstore_xray -m owner --uid-owner 10144 -p tcp -d 127.0.0.1', rules)
+        self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 1)
+        self.assertIn(f'blocking Play Store UID={UID} of user 0', self.bootlog())
 
     def test_marked_users_get_download_service_back(self):
         self.mark_download_service('0\n10\n')

@@ -47,13 +47,13 @@ setup_chain() {
         ipt "$1" -w -t "$2" -I OUTPUT 1 -j "$CHAIN"
 }
 
-# Appends a rule to this module's chain unless it is there, so a retry adds
-# only the rules that failed before.
+# Adds a rule to this module's chain unless it is there, so a retry adds only
+# the rules that failed before. OP is -A to append or -I to insert at the top.
 add_rule() {
-    BIN=$1 TABLE=$2
-    shift 2
+    BIN=$1 TABLE=$2 OP=$3
+    shift 3
     "$BIN" -w -t "$TABLE" -C "$CHAIN" "$@" 2>/dev/null ||
-        ipt "$BIN" -w -t "$TABLE" -A "$CHAIN" "$@"
+        ipt "$BIN" -w -t "$TABLE" "$OP" "$CHAIN" "$@"
 }
 
 add_uid_rules() {
@@ -61,17 +61,18 @@ add_uid_rules() {
     # table sees packets after the nat REDIRECT below, so redirected traffic
     # passes, while all other traffic, including any IPv6 or UDP, is rejected.
     # If Xray is not running, the redirected traffic fails too.
-    add_rule iptables filter -m owner --uid-owner "$1" \
+    # The exceptions go to the top, so a retry still puts them before REJECT.
+    add_rule iptables filter -I -m owner --uid-owner "$1" \
         -p tcp -d 127.0.0.1 --dport 12345 -j RETURN
-    add_rule iptables filter -m owner --uid-owner "$1" \
+    add_rule iptables filter -I -m owner --uid-owner "$1" \
         -p udp -d 127.0.0.1 --dport 10853 -j RETURN
-    add_rule iptables filter -m owner --uid-owner "$1" -j REJECT
-    add_rule ip6tables filter -m owner --uid-owner "$1" -j REJECT
+    add_rule iptables filter -A -m owner --uid-owner "$1" -j REJECT
+    add_rule ip6tables filter -A -m owner --uid-owner "$1" -j REJECT
 
     # IPv4 TCP and plain DNS -> Xray.
-    add_rule iptables nat -m owner --uid-owner "$1" \
+    add_rule iptables nat -A -m owner --uid-owner "$1" \
         -p tcp -j REDIRECT --to-ports 12345
-    add_rule iptables nat -m owner --uid-owner "$1" \
+    add_rule iptables nat -A -m owner --uid-owner "$1" \
         -p udp --dport 53 -j REDIRECT --to-ports 10853
 }
 
