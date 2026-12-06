@@ -97,7 +97,7 @@ say "- Xray binary:"
 "$MODPATH/bin/xray" version 2>/dev/null | head -n 2 | while IFS= read -r line; do say "  $line"; done
 
 say "- No App2Proxy or Android VPN is required."
-say "- Filters only the main-user Google Play Store UID."
+say "- Filters the Google Play Store of every Android user."
 say "- Allowed Play Store hosts:"
 say "    play.googleapis.com"
 say "    play-fe.googleapis.com"

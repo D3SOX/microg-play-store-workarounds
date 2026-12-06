@@ -1,6 +1,7 @@
 id=playstore_base
 name=Google Play Store System Base
-version=1.4
-versionCode=5
+version=1.5
+versionCode=6
 author=D3SOX (AI-Assisted)
-description=Systemlessly installs a user-supplied official Google Play Store APK as the privileged system app, replacing microG's FakeStore where the ROM ships it, and applies the tested device-idle compatibility fix.
+description=Makes the official Google Play Store the privileged system app, in place of microG's FakeStore where the ROM ships it, and an installed microG GmsCore privileged too. Copies the installed apps unless the ZIP bundles their APKs.
+updateJson=https://github.com/D3SOX/microg-play-store-workarounds/releases/latest/download/playstore_base.json

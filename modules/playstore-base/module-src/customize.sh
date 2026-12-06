@@ -1,10 +1,59 @@
 #!/system/bin/sh
 
 APPS="$MODPATH/system/product/priv-app"
+PLAY_APK="$APPS/FakeStore/FakeStore.apk"
+GMS_APK="$APPS/PrebuiltGmsCore/PrebuiltGmsCore.apk"
 GMS_PERMS="$MODPATH/system/product/etc/permissions/privapp-permissions-playstore-base-gmscore.xml"
+# The GmsCore copy of the installed module, if it has one.
+OLD_GMS_APK="/data/adb/modules/playstore_base/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
+# SHA-256 of the certificates that sign Google's Play Store and microG's
+# GmsCore.
+PLAY_SIGNER="7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053"
+MICROG_SIGNER="9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165"
 
-[ -f "$APPS/FakeStore/FakeStore.apk" ] ||
-    abort "! The module contains no Play Store APK. Build it with build-module.sh."
+export LC_ALL=C
+
+# Prints the path of the package's APK, if it has exactly one. Returns 1 when
+# the package is not installed and 2 when it has split APKs.
+installed_apk() {
+    apk_paths=$(pm path "$1" 2>/dev/null | sed -n 's/^package://p')
+    [ -n "$apk_paths" ] || return 1
+    [ "$(echo "$apk_paths" | wc -l)" -eq 1 ] || return 2
+    echo "$apk_paths"
+}
+
+# Prints the SHA-256 of the signing certificate that PackageManager verified
+# for the installed package, or nothing if it has more than one or none.
+# PackageManager prints it with the package's domain verification state, which
+# the Play Store and microG have because they handle web links.
+installed_signer() {
+    dumpsys package "$1" 2>/dev/null |
+        sed -n 's/^[[:space:]]*Signatures: \[\([0-9A-Fa-f:]*\)\][[:space:]]*$/\1/p' |
+        head -n 1 | tr -d : | tr A-F a-f
+}
+
+rm -f "$APPS/FakeStore/PUT_PLAYSTORE_APK_HERE.txt"
+
+if [ -f "$PLAY_APK" ]; then
+    ui_print "- Using the Play Store APK in this ZIP."
+else
+    SRC=$(installed_apk com.android.vending)
+    case $? in
+        1) abort "! The Play Store is not installed. Install Google's Play Store APK with adb install first, or build this module with build-module.sh." ;;
+        2) abort "! The installed Play Store has split APKs. Build this module with build-module.sh and a standalone APK." ;;
+    esac
+    # microG Companion has the same package name.
+    SIGNER=$(installed_signer com.android.vending)
+    [ "$SIGNER" = "$PLAY_SIGNER" ] ||
+        abort "! The installed com.android.vending is not Google's Play Store. \
+If it is microG Companion, uninstall it and install the Play Store APK first. \
+If the ROM ships FakeStore, build this module with build-module.sh. \
+Its signing certificate has SHA-256 ${SIGNER:-unknown}."
+    ui_print "- Copying the installed Play Store from"
+    ui_print "  $SRC"
+    mkdir -p "$APPS/FakeStore"
+    cp "$SRC" "$PLAY_APK" || abort "! Could not copy the Play Store APK."
+fi
 
 if [ -f /product/priv-app/FakeStore/FakeStore.apk ]; then
     ui_print "- This ROM ships microG FakeStore. The Play Store replaces it."
@@ -14,7 +63,7 @@ else
     ui_print "- This ROM has no FakeStore. The Play Store is added at"
     ui_print "  /product/priv-app/Phonesky."
     mkdir -p "$APPS/Phonesky"
-    mv "$APPS/FakeStore/FakeStore.apk" "$APPS/Phonesky/Phonesky.apk"
+    mv "$PLAY_APK" "$APPS/Phonesky/Phonesky.apk"
     rm -rf "$APPS/FakeStore"
 fi
 
@@ -23,11 +72,45 @@ ROM_GMSCORE=
 for DIR in /system/priv-app/GmsCore /product/priv-app/GmsCore /system_ext/priv-app/GmsCore; do
     [ ! -d "$DIR" ] || ROM_GMSCORE=$DIR
 done
-if [ ! -f "$APPS/PrebuiltGmsCore/PrebuiltGmsCore.apk" ]; then
+if [ -n "$ROM_GMSCORE" ]; then
+    [ ! -f "$GMS_APK" ] || ui_print "- The ROM already has $ROM_GMSCORE. Skipping the GmsCore APK."
     rm -rf "$APPS/PrebuiltGmsCore" "$GMS_PERMS"
-elif [ -n "$ROM_GMSCORE" ]; then
-    ui_print "- The ROM already has $ROM_GMSCORE. Skipping the GmsCore APK."
-    rm -rf "$APPS/PrebuiltGmsCore" "$GMS_PERMS"
+elif [ -f "$GMS_APK" ]; then
+    ui_print "- Using the GmsCore APK in this ZIP."
 else
+    # Copy the installed GmsCore, which becomes the update of this copy. If it
+    # has no update, keep the copy of the installed module.
+    SRC=$(installed_apk com.google.android.gms)
+    [ $? -ne 2 ] || ui_print "- The installed GmsCore has split APKs, so it cannot be copied."
+    case $SRC in
+        /data/app/*)
+            # Google Play Services must not become privileged with microG's
+            # allowlist.
+            if [ "$(installed_signer com.google.android.gms)" != "$MICROG_SIGNER" ]; then
+                ui_print "- The installed GmsCore is not signed by microG. Skipping it."
+                ui_print "  To add another build, pass its APK to build-module.sh."
+                SRC=""
+            fi
+            ;;
+        *) SRC=$OLD_GMS_APK ;;
+    esac
+    if [ -z "$SRC" ]; then
+        :
+    elif [ "$SRC" = "$OLD_GMS_APK" ] && [ -f "$SRC" ]; then
+        ui_print "- Keeping the GmsCore copy of the installed module."
+        mkdir -p "$APPS/PrebuiltGmsCore"
+        cp "$SRC" "$GMS_APK" || abort "! Could not copy the GmsCore APK."
+    elif [ -f "$SRC" ]; then
+        ui_print "- Copying the installed GmsCore from"
+        ui_print "  $SRC"
+        mkdir -p "$APPS/PrebuiltGmsCore"
+        cp "$SRC" "$GMS_APK" || abort "! Could not copy the GmsCore APK."
+    else
+        ui_print "- GmsCore is not installed as a single APK. Skipping it."
+    fi
+fi
+if [ -f "$GMS_APK" ]; then
     ui_print "- GmsCore is added at /product/priv-app/PrebuiltGmsCore."
+else
+    rm -rf "$APPS/PrebuiltGmsCore" "$GMS_PERMS"
 fi

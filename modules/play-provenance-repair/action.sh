@@ -27,8 +27,16 @@ Clear a detected stale PAIRIP eFuse warning after provenance
 has already been repaired:
   su -c '$TOOL clear-efuse PACKAGE'
 
-Show the main-user Google Play UID:
+List the user-installed apps and their installers:
+  su -c '$TOOL apps'
+
+Show the Google Play UID:
   su -c '$TOOL play-uid'
+
+For an app in another Android user, such as Private space or a
+work profile, add its user ID from 'users' after the command:
+  su -c '$TOOL users'
+  su -c '$TOOL repair PACKAGE 10'
 
 Example:
   su -c '$TOOL inspect com.example.app'
@@ -38,14 +46,15 @@ Notes
 -----
 - Only use repair on apps you legitimately own.
 - Repair preserves app data and reuses the installed APK/splits.
-- There is intentionally no "repair all" command.
+- There is intentionally no "repair all" command. The WebUI can
+  repair several apps that you select.
 - clear-efuse is guarded and only works when the module detects
   the expected PAIRIP + stale eFuse state.
 
 WebUI
 -----
-Open this module's WebUI button in APatch to search apps by
-name/package and inspect or repair them interactively.
+Open this module's WebUI to search apps, filter them by installer,
+and inspect or repair one or several of them.
 EOF
 
 printf '\nPress Enter to close... '

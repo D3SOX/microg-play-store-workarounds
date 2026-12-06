@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -92,6 +93,10 @@ class PostFsDataTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
 
+GOOGLE = '7C:E8:3C:1B:71:F3:D5:72:FE:D0:4C:8D:40:C5:CB:10:FF:75:E6:D8:7D:9D:F6:FB:D5:3F:04:68:C2:90:50:53'
+MICROG = '9B:D0:67:27:E6:27:96:C0:13:0E:B6:DA:B3:9B:73:15:74:51:58:2C:BD:13:8E:86:C4:68:AC:C3:95:D1:41:65'
+
+
 class CustomizeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
@@ -100,13 +105,20 @@ class CustomizeTests(unittest.TestCase):
         self.modpath = self.root / 'module'
         self.apps = self.modpath / 'system/product/priv-app'
         (self.apps / 'FakeStore').mkdir(parents=True)
-        (self.apps / 'FakeStore/FakeStore.apk').write_text('apk')
+        (self.apps / 'FakeStore/FakeStore.apk').write_text('bundled play store')
+        (self.apps / 'FakeStore/PUT_PLAYSTORE_APK_HERE.txt').write_text('placeholder')
         self.gms_perms = self.modpath / 'system/product/etc/permissions/privapp-permissions-playstore-base-gmscore.xml'
         self.gms_perms.parent.mkdir(parents=True)
         self.gms_perms.write_text('<permissions/>')
         self.rom = self.root / 'rom'
         self.rom.mkdir()
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        self.installed = {}
+        self.signers = {}
         script = (SRC / 'customize.sh').read_text()
+        script = script.replace('/data/adb/modules/playstore_base', str(self.root / 'old'))
+        script = script.replace('/data/app/', str(self.root / 'data/app') + '/')
         script = script.replace('/product/priv-app/FakeStore/FakeStore.apk', str(self.rom / 'FakeStore.apk'))
         for part in ('system', 'product', 'system_ext'):
             script = script.replace(f'/{part}/priv-app/GmsCore', str(self.rom / f'{part}-GmsCore'))
@@ -114,11 +126,34 @@ class CustomizeTests(unittest.TestCase):
         self.script.write_text(script)
 
     def install(self):
+        cases = ''.join(f'  {pkg}) printf "package:%s\\n" {" ".join(map(str, paths))} ;;\n'
+                        for pkg, paths in self.installed.items())
+        pm = self.bin / 'pm'
+        pm.write_text(f'#!/bin/sh\ncase "$2" in\n{cases}esac\n')
+        pm.chmod(0o755)
+        # PackageManager prints the verified signer under "Domain verification status".
+        cases = ''.join(f'  {pkg}) echo "Domain verification status:"; echo "    Signatures: [{signer}]" ;;\n'
+                        for pkg, signer in self.signers.items())
+        dumpsys = self.bin / 'dumpsys'
+        dumpsys.write_text(f'#!/bin/sh\necho "  Package [$2] (1):"\ncase "$2" in\n{cases}esac\n')
+        dumpsys.chmod(0o755)
         wrapper = ('ui_print() { echo "$1"; }\n'
                    'abort() { echo "$1"; exit 1; }\n'
                    f'MODPATH="{self.modpath}"\n'
                    f'. "{self.script}"\n')
-        return subprocess.run(['sh', '-c', wrapper], capture_output=True, text=True)
+        return subprocess.run(['sh', '-c', wrapper], capture_output=True, text=True,
+                              env=dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}'))
+
+    def install_app(self, pkg, *names, signer=None):
+        paths = []
+        for name in names:
+            path = self.root / 'data/app' / pkg / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f'{pkg} {name}')
+            paths.append(path)
+        self.installed[pkg] = paths
+        self.signers[pkg] = signer or (GOOGLE if pkg == 'com.android.vending' else MICROG)
+        return paths
 
     def layout(self):
         return sorted(str(p.relative_to(self.apps)) for p in self.apps.rglob('*'))
@@ -129,18 +164,19 @@ class CustomizeTests(unittest.TestCase):
         self.assertEqual(self.layout(), ['FakeStore', 'FakeStore/FakeStore.apk'])
 
     def test_rom_without_fakestore_uses_phonesky_path(self):
-        self.assertEqual(self.install().returncode, 0)
+        apk = (self.apps / 'FakeStore/FakeStore.apk').read_bytes()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.layout(), ['Phonesky', 'Phonesky/Phonesky.apk'])
-        self.assertEqual((self.apps / 'Phonesky/Phonesky.apk').read_text(), 'apk')
+        self.assertEqual((self.apps / 'Phonesky/Phonesky.apk').read_bytes(), apk)
 
     def test_without_gmscore_apk_drops_gmscore_allowlist(self):
         self.assertEqual(self.install().returncode, 0)
         self.assertFalse(self.gms_perms.exists())
 
     def add_gmscore(self):
-        apk = self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk'
-        apk.parent.mkdir()
-        apk.write_text('gms')
+        (self.apps / 'PrebuiltGmsCore').mkdir()
+        (self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').write_text('bundled gmscore')
 
     def test_gmscore_is_added_when_the_rom_has_none(self):
         self.add_gmscore()
@@ -151,6 +187,7 @@ class CustomizeTests(unittest.TestCase):
     def test_gmscore_is_skipped_when_the_rom_ships_it(self):
         # A second system copy would collide with the ROM's microG.
         self.add_gmscore()
+        self.install_app('com.google.android.gms', 'base.apk')
         (self.rom / 'product-GmsCore').mkdir()
         result = self.install()
         self.assertEqual(result.returncode, 0)
@@ -158,11 +195,83 @@ class CustomizeTests(unittest.TestCase):
         self.assertFalse(self.gms_perms.exists())
         self.assertIn('Skipping the GmsCore APK', result.stdout)
 
-    def test_missing_apk_aborts(self):
+    def remove_bundled_play_store(self):
         (self.apps / 'FakeStore/FakeStore.apk').unlink()
+
+    def test_without_apk_or_installed_play_store_aborts(self):
+        self.remove_bundled_play_store()
         result = self.install()
         self.assertEqual(result.returncode, 1)
-        self.assertIn('no Play Store APK', result.stdout)
+        self.assertIn('The Play Store is not installed', result.stdout)
+
+    def test_copies_the_installed_play_store_and_gmscore(self):
+        self.remove_bundled_play_store()
+        [play] = self.install_app('com.android.vending', 'base.apk')
+        [gms] = self.install_app('com.google.android.gms', 'base.apk')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.layout(), ['Phonesky', 'Phonesky/Phonesky.apk',
+                                         'PrebuiltGmsCore', 'PrebuiltGmsCore/PrebuiltGmsCore.apk'])
+        self.assertEqual((self.apps / 'Phonesky/Phonesky.apk').read_bytes(), play.read_bytes())
+        self.assertEqual((self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').read_bytes(), gms.read_bytes())
+        self.assertTrue(self.gms_perms.exists())
+
+    def test_installed_play_store_with_splits_aborts(self):
+        self.remove_bundled_play_store()
+        self.install_app('com.android.vending', 'base.apk', 'split_config.arm64_v8a.apk')
+        result = self.install()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('split APKs', result.stdout)
+
+    def test_installed_play_store_with_another_signer_aborts(self):
+        # microG Companion has the Play Store's package name.
+        self.remove_bundled_play_store()
+        for signer in (MICROG, f'{GOOGLE}, {MICROG}', ''):
+            with self.subTest(signer=signer):
+                self.install_app('com.android.vending', 'base.apk', signer=signer or 'none')
+                if not signer:
+                    del self.signers['com.android.vending']
+                result = self.install()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("not Google's Play Store", result.stdout)
+                self.assertIn(MICROG.replace(':', '').lower() if signer == MICROG else 'SHA-256 unknown', result.stdout)
+                self.assertFalse((self.apps / 'FakeStore/FakeStore.apk').exists())
+
+    def test_gmscore_without_update_keeps_the_installed_module_copy(self):
+        # GmsCore runs from the module's system copy when it has no update.
+        old = self.root / 'old/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
+        old.parent.mkdir(parents=True)
+        old.write_text('old module gmscore')
+        self.installed['com.google.android.gms'] = ['/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk']
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').read_bytes(), old.read_bytes())
+
+    def test_installed_gmscore_not_signed_by_microg_is_skipped(self):
+        # Google Play Services in GmsCore's place must not become privileged.
+        self.install_app('com.google.android.gms', 'base.apk', signer=GOOGLE)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('PrebuiltGmsCore', self.layout())
+        self.assertFalse(self.gms_perms.exists())
+        self.assertIn('not signed by microG', result.stdout)
+
+    def test_split_gmscore_keeps_the_installed_module_copy(self):
+        old = self.root / 'old/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
+        old.parent.mkdir(parents=True)
+        old.write_text('old module gmscore')
+        self.install_app('com.google.android.gms', 'base.apk', 'split_config.arm64_v8a.apk')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('split APKs, so it cannot be copied', result.stdout)
+        self.assertIn('Keeping the GmsCore copy of the installed module', result.stdout)
+        self.assertEqual((self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').read_text(), 'old module gmscore')
+
+    def test_gmscore_that_is_not_installed_is_skipped(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('PrebuiltGmsCore', self.layout())
+        self.assertIn('GmsCore is not installed as a single APK', result.stdout)
 
 
 if __name__ == '__main__':

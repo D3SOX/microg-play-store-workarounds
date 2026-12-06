@@ -14,7 +14,7 @@ A tested setup for passing Play Integrity on Android 13+ with microG as the Play
 | [`play-provenance-repair`](modules/play-provenance-repair/README.md) | Fixes owned apps that still say they were not installed from Google Play. | Optional |
 | [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint when you tap its Action button, and notifies you when the keybox expires or is revoked, or when the Play Integrity Fork profile is about to expire. | Optional |
 
-Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has the privacy filter, provenance repair, and keybox updater as ready-to-flash ZIPs. Your root manager shows when a newer release of these three modules is available and can install it. `playstore-base` ships as source, because you build it with your own Play Store APK. Google's APK is proprietary, so this repository does not include it.
+Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has all four modules as ready-to-flash ZIPs. Your root manager shows when a newer release is available and can install it. Google's Play Store APK is proprietary, so this repository does not include it. The `playstore-base` ZIP copies the Play Store you installed. On a ROM that ships FakeStore, you build `playstore-base` with your own APK instead.
 
 These modules handle the Play Store. The device verdicts come from the root, Zygisk, and attestation modules in steps 2 and 3.
 
@@ -162,40 +162,7 @@ Do not copy fingerprints, patch dates, or keys from old guides. Inconsistent dev
 
 Get an official Google-signed standalone Play Store APK. The [module README](modules/playstore-base/README.md#choose-a-play-store-apk) lists the tested build and how to verify the signer.
 
-#### Build the module
-
-If you installed microG yourself, the module also needs your GmsCore APK. Check where Android has GmsCore:
-
-```bash
-adb shell "dumpsys package com.google.android.gms | grep codePath="
-```
-
-- Only a `/data/app/...` path means GmsCore is a normal app. Build with its APK.
-- A path ending in `/PrebuiltGmsCore` means an earlier build of this module added it. Build with its APK again, or the new build removes GmsCore's privileged copy.
-- Any other `priv-app` path, such as `/product/priv-app/GmsCore` on LineageOS for microG, means the ROM ships GmsCore. Leave out the APK.
-
-To build with the APK, copy it to your computer. The first command prints its path. Pass that path, without the `package:` prefix, to the second:
-
-```bash
-adb shell pm path com.google.android.gms
-adb pull /data/app/.../base.apk GmsCore.apk
-```
-
-Use the APK that is installed, not a newer download, so that the module's copy matches your installed GmsCore. Then build the module with both APKs:
-
-```bash
-cd modules/playstore-base
-./build-module.sh /path/to/PlayStore.apk /path/to/GmsCore.apk
-```
-
-If the ROM ships GmsCore, leave out the GmsCore APK:
-
-```bash
-cd modules/playstore-base
-./build-module.sh /path/to/PlayStore.apk
-```
-
-On Windows, see [Build on Windows](modules/playstore-base/README.md#build-on-windows).
+If you installed microG yourself, remove microG Companion, install the Play Store, and flash the module from the release. If your ROM ships FakeStore, build the module with your APK instead. See [On a ROM with FakeStore](#on-a-rom-with-fakestore).
 
 #### Remove microG Companion
 
@@ -220,20 +187,41 @@ adb shell "pm list packages -3 -i | grep installer=com.android.vending"
 adb uninstall com.android.vending
 ```
 
-After step 5, repair each listed app with [`play-provenance-repair`](modules/play-provenance-repair/README.md), or reinstall it from the Play Store.
+After step 5, repair the listed apps with [`play-provenance-repair`](modules/play-provenance-repair/README.md), or reinstall them from the Play Store. Its WebUI can select and repair several apps at once.
 
-#### Flash and install the update
+#### Install the Play Store and flash the module
 
-Flash `playstore_base.zip` in your root manager. The installer prints whether the ROM has FakeStore and whether it adds GmsCore. Reboot. Then install the same Play Store APK as a normal update, and reboot again before you open the Play Store:
+Install the Play Store APK as a normal app, but do not open it yet:
+
+```bash
+adb install PlayStore.apk
+```
+
+Download `playstore_base-v*.zip` from the [latest release](https://github.com/D3SOX/microg-play-store-workarounds/releases/latest) and flash it in your root manager. The ZIP has no APKs. When you flash it, it copies the installed Play Store and checks that Google signed it. If GmsCore is a normal app, it copies GmsCore too. The installer prints what it copied. Reboot.
+
+The Play Store and GmsCore now have two copies each. The module's copy is the privileged system app, and your installed copy becomes its update and is the copy that actually runs. The Store crashes when it runs from the system copy alone.
+
+Open the Play Store and sign in.
+
+#### On a ROM with FakeStore
+
+Android does not install the Play Store over FakeStore, because they have different signing keys, so build the module with your APK. The ROM ships GmsCore, so the build needs no GmsCore APK:
+
+```bash
+cd modules/playstore-base
+./build-module.sh /path/to/PlayStore.apk
+```
+
+On Windows, see [Build on Windows](modules/playstore-base/README.md#build-on-windows).
+
+Flash `playstore_base.zip` in your root manager. The installer prints that the ROM has FakeStore. Reboot. Then install the same Play Store APK as an update, and reboot again before you open the Play Store:
 
 ```bash
 adb install -r PlayStore.apk
 adb reboot
 ```
 
-The Play Store needs both copies. The module's copy is the privileged system app. The update is the copy that actually runs, because the Store crashes when it runs from the system copy alone. GmsCore needs no extra step, because your installed GmsCore becomes the update of the module's copy.
-
-On LineageOS for microG, if the old FakeStore update is still installed after the first reboot, remove it before you install the Play Store update. See the [module README](modules/playstore-base/README.md#rom-with-fakestore).
+If the old FakeStore update is still installed after the first reboot, remove it before you install the Play Store update. See the [module README](modules/playstore-base/README.md#rom-with-fakestore).
 
 Open the Play Store and sign in.
 

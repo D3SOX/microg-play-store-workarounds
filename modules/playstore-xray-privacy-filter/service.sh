@@ -15,6 +15,8 @@ OLD_PIDFILE="$STATE/xray.pid"
 CHAIN="playstore_xray"
 
 DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
+# Lists the users whose DownloadService this module disabled, one per line.
+# Versions before 1.7 left it empty, which means user 0.
 DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
 PAUSED="/dev/playstore_xray_privacy_filter.paused"
 
@@ -45,23 +47,83 @@ setup_chain() {
         ipt "$1" -w -t "$2" -I OUTPUT 1 -j "$CHAIN"
 }
 
+# Adds a rule to this module's chain unless it is there, so a retry adds only
+# the rules that failed before. OP is -A to append or -I to insert at the top.
+add_rule() {
+    BIN=$1 TABLE=$2 OP=$3
+    shift 3
+    "$BIN" -w -t "$TABLE" -C "$CHAIN" "$@" 2>/dev/null ||
+        ipt "$BIN" -w -t "$TABLE" "$OP" "$CHAIN" "$@"
+}
+
 add_uid_rules() {
     # Default-deny: the UID may only reach the local Xray listeners. The filter
     # table sees packets after the nat REDIRECT below, so redirected traffic
     # passes, while all other traffic, including any IPv6 or UDP, is rejected.
     # If Xray is not running, the redirected traffic fails too.
-    ipt iptables -w -A "$CHAIN" -m owner --uid-owner "$1" \
+    # The exceptions go to the top, so a retry still puts them before REJECT.
+    add_rule iptables filter -I -m owner --uid-owner "$1" \
         -p tcp -d 127.0.0.1 --dport 12345 -j RETURN
-    ipt iptables -w -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables filter -I -m owner --uid-owner "$1" \
         -p udp -d 127.0.0.1 --dport 10853 -j RETURN
-    ipt iptables -w -A "$CHAIN" -m owner --uid-owner "$1" -j REJECT
-    ipt ip6tables -w -A "$CHAIN" -m owner --uid-owner "$1" -j REJECT
+    add_rule iptables filter -A -m owner --uid-owner "$1" -j REJECT
+    add_rule ip6tables filter -A -m owner --uid-owner "$1" -j REJECT
 
     # IPv4 TCP and plain DNS -> Xray.
-    ipt iptables -w -t nat -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables nat -A -m owner --uid-owner "$1" \
         -p tcp -j REDIRECT --to-ports 12345
-    ipt iptables -w -t nat -A "$CHAIN" -m owner --uid-owner "$1" \
+    add_rule iptables nat -A -m owner --uid-owner "$1" \
         -p udp --dport 53 -j REDIRECT --to-ports 10853
+}
+
+# Users have one file each here, readable long before PackageManager is up.
+USERS_DIR="/data/system/users"
+# UIDs that already have rules, with spaces around each.
+FILTERED=" "
+
+# Prints the IDs of all Android users: the main user, work profiles, Private
+# space, and secondary users.
+user_ids() {
+    FOUND=0
+    for F in "$USERS_DIR"/*.xml; do
+        U="${F##*/}"
+        U="${U%.xml}"
+        case "$U" in ''|*[!0-9]*) continue ;; esac
+        echo "$U"
+        FOUND=1
+    done
+    [ "$FOUND" = 1 ] || echo 0
+}
+
+# Adds rules for the Play Store UID of every user. A user's UID is its user ID
+# times 100000 plus the app ID, so the Play Store of a user that does not have
+# it yet is blocked as soon as it is installed.
+filter_app_id() {
+    for U in $(user_ids); do
+        TARGET=$((U * 100000 + $1))
+        case "$FILTERED" in *" $TARGET "*) continue ;; esac
+        # Remember the UID only once all its rules are in, so the watchdog
+        # retries the rest.
+        WAS_FAILED=$FAILED
+        FAILED=0
+        add_uid_rules "$TARGET"
+        if [ "$FAILED" = 0 ]; then
+            FILTERED="$FILTERED$TARGET "
+            log "blocking Play Store UID=$TARGET of user $U from $2"
+        else
+            log "ERROR rules for Play Store UID=$TARGET of user $U are incomplete; retrying"
+        fi
+        [ "$WAS_FAILED" = 0 ] || FAILED=1
+    done
+}
+
+packages_list_app_id() {
+    sed -n 's/^com\.android\.vending \([0-9][0-9]*\) .*/\1/p' /data/system/packages.list 2>/dev/null | head -n1
+}
+
+download_users() {
+    [ -f "$DOWNLOAD_MARKER" ] || return 0
+    if [ -s "$DOWNLOAD_MARKER" ]; then cat "$DOWNLOAD_MARKER"; else echo 0; fi
 }
 
 package_manager_uid() {
@@ -87,12 +149,10 @@ setup_chain ip6tables filter
 setup_chain iptables nat
 
 # Block before the Play Store can start. packages.list is left over from the
-# previous boot and is readable long before PackageManager is up.
-PLAY_UID="$(sed -n 's/^com\.android\.vending \([0-9][0-9]*\) .*/\1/p' /data/system/packages.list 2>/dev/null | head -n1)"
-if [ -n "$PLAY_UID" ]; then
-    add_uid_rules "$PLAY_UID"
-    log "main-user Play Store UID=$PLAY_UID from packages.list"
-fi
+# previous boot and is readable long before PackageManager is up. It lists the
+# app ID, which is also the UID of user 0.
+APP_ID="$(packages_list_app_id)"
+[ -z "$APP_ID" ] || filter_app_id "$APP_ID" packages.list
 
 # Reuse Xray only if the PID actually belongs to this module's binary.
 if [ -f "$PIDFILE" ]; then
@@ -131,14 +191,13 @@ while [ "$I" -lt 90 ]; do
     sleep 1
 done
 
-if [ -n "$PM_UID" ] && [ "$PM_UID" != "$PLAY_UID" ]; then
-    [ -z "$PLAY_UID" ] || log "WARNING packages.list UID $PLAY_UID differs from PackageManager"
-    PLAY_UID="$PM_UID"
-    add_uid_rules "$PLAY_UID"
-    log "main-user Play Store UID=$PLAY_UID from PackageManager"
+if [ -n "$PM_UID" ] && [ "$((PM_UID % 100000))" != "$APP_ID" ]; then
+    [ -z "$APP_ID" ] || log "WARNING packages.list app ID $APP_ID differs from PackageManager"
+    APP_ID=$((PM_UID % 100000))
+    filter_app_id "$APP_ID" PackageManager
 fi
 
-if [ -z "$PLAY_UID" ]; then
+if [ -z "$APP_ID" ]; then
     log "ERROR could not resolve com.android.vending UID; no firewall rules installed"
     exit 1
 fi
@@ -153,22 +212,26 @@ fi
 # systemExempted foreground service without the required exemption. This
 # component is not required by the tested minimal Play Integrity path.
 # Only mark it as module-owned if it was enabled before we changed it.
-# This runs before user 0 is unlocked, when queries hide components that are
-# not direct-boot aware, so ask for both kinds (MATCH_DIRECT_BOOT_AWARE |
-# MATCH_DIRECT_BOOT_UNAWARE). Disabled components stay hidden.
-if ! ENABLED="$(cmd package query-services --brief --components --user 0 \
-        --query-flags 786432 -n "$DOWNLOAD_COMPONENT" 2>/dev/null)"; then
-    log "WARNING could not query Play Store DownloadService"
-elif echo "$ENABLED" | grep -Fq "$DOWNLOAD_COMPONENT"; then
-    if pm disable --user 0 "$DOWNLOAD_COMPONENT" >/dev/null 2>&1; then
-        touch "$DOWNLOAD_MARKER"
-        log "disabled Play Store DownloadService"
+# This runs before the users are unlocked, when queries hide components that
+# are not direct-boot aware, so ask for both kinds (MATCH_DIRECT_BOOT_AWARE |
+# MATCH_DIRECT_BOOT_UNAWARE). Disabled components stay hidden, and so does the
+# service of a user without the Play Store.
+for U in $(user_ids); do
+    if ! ENABLED="$(cmd package query-services --brief --components --user "$U" \
+            --query-flags 786432 -n "$DOWNLOAD_COMPONENT" 2>/dev/null)"; then
+        log "WARNING could not query Play Store DownloadService of user $U"
+    elif echo "$ENABLED" | grep -Fq "$DOWNLOAD_COMPONENT"; then
+        if pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1; then
+            # shellcheck disable=SC2046 # one user ID per word
+            printf '%s\n' $(download_users | grep -vx "$U") "$U" > "$DOWNLOAD_MARKER"
+            log "disabled Play Store DownloadService of user $U"
+        else
+            log "WARNING could not disable Play Store DownloadService of user $U"
+        fi
     else
-        log "WARNING could not disable Play Store DownloadService"
+        log "Play Store DownloadService of user $U already disabled or not installed"
     fi
-else
-    log "Play Store DownloadService already disabled"
-fi
+done
 
 # DownloadService is disabled, so the Play Store needs no device-idle
 # exemption. playstore_base skips adding it while this module is enabled; this
@@ -201,6 +264,9 @@ DELAY="$WATCH_SECONDS"
 WAITED=0
 while sleep "$WATCH_SECONDS"; do
     [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
+    # Block the Play Store of users created since boot, and follow a new app ID.
+    ID="$(packages_list_app_id)"
+    [ -z "$ID" ] || filter_app_id "$ID" packages.list
 
     WAITED=$((WAITED + WATCH_SECONDS))
     [ "$WAITED" -ge "$DELAY" ] || continue

@@ -15,7 +15,9 @@
       --muted: #626973;
       --line: #d9dde3;
       --accent: #2667d8;
+      --accent-soft: rgba(38,103,216,.12);
       --accent-text: #ffffff;
+      --danger-text: #ffffff;
       --good: #16794b;
       --warn: #9a6400;
       --bad: #b3261e;
@@ -30,7 +32,9 @@
         --muted: #aeb5bd;
         --line: #343a40;
         --accent: #8ab4f8;
+        --accent-soft: rgba(138,180,248,.16);
         --accent-text: #10213b;
+        --danger-text: #33100c;
         --good: #77d5a3;
         --warn: #f2bd5a;
         --bad: #ff8a80;
@@ -44,10 +48,10 @@
       color: var(--text);
       font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
-    main { max-width: 760px; margin: 0 auto; padding: 20px 16px 42px; }
+    main { max-width: 760px; margin: 0 auto; padding: 20px 16px 96px; }
     h1 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
     h2 { font-size: 16px; margin: 0 0 12px; }
-    .subtitle { color: var(--muted); margin: 5px 0 18px; }
+    .subtitle { color: var(--muted); margin: 5px 0 14px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--line);
@@ -56,22 +60,23 @@
       margin: 12px 0;
       box-shadow: var(--shadow);
     }
-    .notice { box-shadow: none; }
-    .notice strong { display: block; margin-bottom: 4px; }
+    details.notice { box-shadow: none; padding: 12px 16px; }
+    details.notice summary { cursor: pointer; font-weight: 650; }
+    details.notice p { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
     .row { display: flex; gap: 10px; align-items: center; }
-    .search-row { align-items: stretch; }
-    input {
+    input[type=search], select {
       flex: 1;
       min-width: 0;
       border: 1px solid var(--line);
       background: var(--surface-2);
       color: var(--text);
       border-radius: 12px;
-      padding: 12px 13px;
+      padding: 11px 13px;
       font: inherit;
       outline: none;
     }
-    input:focus { border-color: var(--accent); }
+    select { flex: 0 1 auto; max-width: 42%; text-overflow: ellipsis; }
+    input[type=search]:focus, select:focus { border-color: var(--accent); }
     button {
       border: 0;
       border-radius: 12px;
@@ -82,26 +87,75 @@
       color: var(--text);
     }
     button.primary { background: var(--accent); color: var(--accent-text); }
-    button.danger { background: var(--bad); color: #fff; }
+    button.danger { background: var(--bad); color: var(--danger-text); }
+    button.link { background: none; padding: 6px 4px; color: var(--accent); white-space: nowrap; }
     button:disabled { opacity: .5; cursor: default; }
     .meta { color: var(--muted); font-size: 13px; }
-    #results { margin-top: 10px; max-height: 360px; overflow: auto; }
+    .filters { display: flex; gap: 8px; margin: 12px 0 4px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+    .chip input { position: absolute; opacity: 0; pointer-events: none; }
+    .chip:has(input:checked) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+    .chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .chip .count { color: var(--muted); font-weight: 500; }
+    .list-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; }
+    #results { margin-top: 4px; max-height: 55vh; overflow: auto; overscroll-behavior: contain; }
     .app {
       display: flex;
-      gap: 12px;
       align-items: center;
-      width: 100%;
-      text-align: left;
-      padding: 11px;
+      gap: 4px;
       margin: 6px 0;
+      border-radius: 12px;
       background: var(--surface-2);
       border: 1px solid transparent;
     }
-    .app:hover, .app:focus { border-color: var(--accent); }
+    .app:has(.pick:checked) { border-color: var(--accent); background: var(--accent-soft); }
+    .app.current { border-color: var(--accent); }
+    .app .pick { width: 20px; height: 20px; margin: 0 4px 0 12px; flex: 0 0 auto; accent-color: var(--accent); }
+    .app .open {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex: 1;
+      min-width: 0;
+      text-align: left;
+      padding: 10px 11px 10px 6px;
+      background: none;
+      font-weight: 400;
+    }
     .app img { width: 38px; height: 38px; border-radius: 9px; flex: 0 0 auto; }
-    .app .label { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .app .pkg { color: var(--muted); font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .label, .pkg { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .label { font: 650 15px/1.3 system-ui, sans-serif; }
+    .pkg { color: var(--muted); font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
     .grow { min-width: 0; flex: 1; }
+    .badge {
+      display: inline-block;
+      max-width: 100%;
+      margin-top: 4px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: top;
+      border-radius: 999px;
+      padding: 3px 8px;
+      font: 700 12px/1.2 system-ui, sans-serif;
+      background: var(--surface);
+    }
+    .good { color: var(--good); }
+    .warn { color: var(--warn); }
+    .bad { color: var(--bad); }
+    .empty { padding: 18px 4px; text-align: center; }
     .status {
       display: inline-flex;
       border-radius: 999px;
@@ -109,12 +163,10 @@
       font-size: 12px;
       font-weight: 700;
       background: var(--surface-2);
+      white-space: nowrap;
     }
-    .status.good { color: var(--good); }
-    .status.warn { color: var(--warn); }
-    .status.bad { color: var(--bad); }
     dl { margin: 12px 0 0; }
-    .kv { display: grid; grid-template-columns: minmax(120px, 190px) 1fr; gap: 6px 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+    .kv { display: grid; grid-template-columns: minmax(110px, 190px) 1fr; gap: 6px 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
     .kv:last-child { border-bottom: 0; }
     dt { color: var(--muted); }
     dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
@@ -168,6 +220,39 @@
       from { transform: translateX(-35%); }
       to { transform: translateX(285%); }
     }
+    #batchList { list-style: none; margin: 12px 0 0; padding: 0; }
+    #batchList li { border-bottom: 1px solid var(--line); padding: 8px 0; }
+    #batchList li:last-child { border-bottom: 0; }
+    #batchList summary { display: flex; gap: 10px; align-items: center; cursor: pointer; list-style: none; }
+    #batchList summary::-webkit-details-marker { display: none; }
+    #batchList pre { max-height: 240px; }
+    .selection-bar {
+      position: sticky;
+      bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding: 10px 10px 10px 16px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      box-shadow: var(--shadow);
+    }
+    .selection-bar .grow { font-weight: 650; }
+    dialog {
+      width: min(520px, calc(100vw - 32px));
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 18px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: var(--shadow);
+    }
+    dialog::backdrop { background: rgba(0,0,0,.45); }
+    dialog p { margin: 0; color: var(--muted); }
+    #confirmList { margin: 12px 0 0; padding-left: 20px; max-height: 40vh; overflow: auto; font-size: 14px; }
+    dialog .actions { justify-content: flex-end; }
     .hidden { display: none !important; }
     .spinner {
       display: inline-block;
@@ -181,29 +266,44 @@
       margin-right: 7px;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 420px) {
+      main { padding-left: 12px; padding-right: 12px; }
+      .card { padding: 14px; }
+      .filters { gap: 6px; }
+      .chip { padding: 6px 9px; font-size: 12px; gap: 4px; }
+      .kv { grid-template-columns: 1fr; gap: 2px; }
+    }
   </style>
 </head>
 <body>
 <main>
   <h1>Play Provenance Repair</h1>
-  <p class="subtitle">Repair Play Store installer/initiator metadata for an app you legitimately own, and detect a known stale Play-protection warning state.</p>
+  <p class="subtitle">Make apps you own report Google Play as their installer again.</p>
 
-  <section class="card notice">
-    <strong>Selective by design</strong>
-    This does not scan every package with <code>dumpsys</code>. Search is performed from the manager's cached app list when available, and only the selected package is inspected. Repair may perform an in-place reinstall of that app's currently installed APKs; app data is preserved. A separate stale-warning cleanup is only offered when PAIRIP is detected, provenance is already fully Play, and an <code>eFuse=true</code> preference is actually present.
-  </section>
+  <details class="card notice">
+    <summary>When to repair an app</summary>
+    <p>Repair only apps you own that complain they were not installed from Google Play, or that stopped seeing the Play Store after microG Companion was uninstalled. Apps from F-Droid, Obtainium, Aurora Store, or a backup can have another installer on purpose.</p>
+    <p>A repair reinstalls the app's current APKs as the Play Store and keeps its data. Nothing changes until you confirm.</p>
+  </details>
 
   <section class="card">
-    <h2>Choose an app</h2>
-    <div class="row search-row">
-      <input id="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="App name or package, e.g. com.example.app">
-      <button id="inspectBtn" class="primary">Inspect</button>
+    <div class="row">
+      <input id="search" type="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Search apps" aria-label="Search apps by name or package">
+      <select id="user" class="hidden" aria-label="Android user"></select>
     </div>
-    <div id="loadState" class="meta" style="margin-top:9px">Loading installed user apps…</div>
+    <div class="filters" role="radiogroup" aria-label="Installer">
+      <label class="chip"><input type="radio" name="filter" value="all" checked>All <span id="countAll" class="count"></span></label>
+      <label class="chip"><input type="radio" name="filter" value="other">Not from Play <span id="countOther" class="count"></span></label>
+      <label class="chip"><input type="radio" name="filter" value="play">From Play <span id="countPlay" class="count"></span></label>
+    </div>
+    <div class="list-head">
+      <div id="loadState" class="meta">Loading apps…</div>
+      <button id="selectShownBtn" class="link hidden">Select shown</button>
+    </div>
     <div id="results"></div>
   </section>
 
-  <section id="details" class="card hidden">
+  <section id="details" class="card hidden" tabindex="-1" aria-label="Selected app">
     <div class="row" style="justify-content:space-between; align-items:flex-start">
       <div class="grow">
         <h2 id="selectedLabel" style="margin-bottom:3px">Selected app</h2>
@@ -228,15 +328,55 @@
     </div>
     <pre id="output" class="hidden"></pre>
   </section>
+
+  <section id="batch" class="card hidden" aria-live="polite">
+    <div class="row" style="justify-content:space-between">
+      <h2 id="batchTitle" style="margin:0">Repairing apps</h2>
+      <button id="batchStopBtn">Stop</button>
+    </div>
+    <div class="progress-track" style="margin-top:12px"><div id="batchBar" class="progress-bar determinate" style="width:0"></div></div>
+    <div id="batchSummary" class="meta" style="margin-top:9px"></div>
+    <ol id="batchList"></ol>
+  </section>
+
+  <div id="selectionBar" class="selection-bar hidden">
+    <span id="selectionCount" class="grow"></span>
+    <button id="clearSelectionBtn">Clear</button>
+    <button id="repairSelectedBtn" class="danger">Repair</button>
+  </div>
+
+  <dialog id="confirmDialog">
+    <form method="dialog">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmText"></p>
+      <ul id="confirmList"></ul>
+      <div class="actions">
+        <button value="cancel">Cancel</button>
+        <button value="ok" id="confirmOk" class="danger">Repair</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 <script>
 (() => {
   const PLAY = 'com.android.vending';
   const BACKEND = '/data/adb/modules/play_provenance_repair/playfix.sh';
+  const INSTALLER_NAMES = {
+    [PLAY]: 'Play Store',
+    'null': 'No installer',
+    'com.android.shell': 'ADB',
+    'com.android.packageinstaller': 'Package installer',
+    'com.google.android.packageinstaller': 'Package installer',
+  };
   const $ = (id) => document.getElementById(id);
   let apps = [];
+  let users = [];
+  let currentUser = '0';
+  const labels = new Map();
+  const picked = new Set();
   let selected = null;
   let busy = false;
+  let stopBatch = false;
   let cbSeq = 0;
 
   function toast(msg) {
@@ -247,6 +387,10 @@
     return "'" + String(s).replace(/'/g, "'\\''") + "'";
   }
 
+  function backend(action, ...args) {
+    return ['sh', BACKEND, action, ...args].map(shellQuote).join(' ');
+  }
+
   function validPackage(s) {
     return /^[A-Za-z0-9._]+$/.test(s) && s.includes('.');
   }
@@ -254,7 +398,7 @@
   function exec(cmd) {
     return new Promise((resolve, reject) => {
       if (!window.ksu || typeof ksu.exec !== 'function') {
-        reject(new Error('KernelSU/APatch WebUI bridge is unavailable.'));
+        reject(new Error('The root manager WebUI bridge is unavailable.'));
         return;
       }
       const name = '__playfix_cb_' + (++cbSeq);
@@ -282,6 +426,24 @@
       } else {
         setTimeout(resolve, 0);
       }
+    });
+  }
+
+  // Uses the <dialog> when the WebView has it, and confirm() otherwise.
+  function askConfirm(title, text, items = [], okLabel = 'Repair') {
+    const dialog = $('confirmDialog');
+    if (typeof dialog.showModal !== 'function') {
+      return Promise.resolve(confirm([title, text, ...items].join('\n\n')));
+    }
+    $('confirmTitle').textContent = title;
+    $('confirmText').textContent = text;
+    $('confirmList').innerHTML = items.map(i => `<li>${escapeHtml(i)}</li>`).join('');
+    $('confirmList').classList.toggle('hidden', !items.length);
+    $('confirmOk').textContent = okLabel;
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
     });
   }
 
@@ -355,13 +517,13 @@
     out.textContent = '';
   }
 
-  async function runLongBackend(action, pkg, onUpdate) {
+  async function runLongBackend(action, pkg, onUpdate, user = currentUser) {
     const token = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const base = `/data/local/tmp/playfix-webui-${token}`;
     const outFile = `${base}.out`;
     const rcFile = `${base}.rc`;
     const marker = `__PLAYFIX_${token.replace(/[^A-Za-z0-9]/g, '_')}__`;
-    const backendCmd = 'sh ' + shellQuote(BACKEND) + ' ' + shellQuote(action) + ' ' + shellQuote(pkg);
+    const backendCmd = backend(action, pkg, user);
     // Also prune files of finished operations whose result the WebUI never read.
     const launch = "for rc in $(find /data/local/tmp -maxdepth 1 -name 'playfix-webui-*.rc' -mmin +60 2>/dev/null); " +
       'do rm -f "${rc%.rc}.out" "$rc"; done; ' +
@@ -454,37 +616,88 @@
     return ['Not Play-attributed', 'bad'];
   }
 
+  function installerName(id) {
+    return INSTALLER_NAMES[id] || labels.get(id) || id;
+  }
+
   function appByPackage(pkg) {
     return apps.find(a => a.packageName === pkg);
   }
 
-  function renderResults(query) {
-    const box = $('results');
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      box.innerHTML = '';
-      return;
-    }
+  function labelOf(pkg) {
+    return appByPackage(pkg)?.appLabel || labels.get(pkg) || pkg;
+  }
 
-    const matches = apps
-      .filter(a => (a.packageName || '').toLowerCase().includes(q) || (a.appLabel || '').toLowerCase().includes(q))
-      .slice(0, 30);
+  // The app name over its package name, or only the package name when the
+  // manager has no name for it.
+  function nameLines(pkg) {
+    const label = labelOf(pkg);
+    return label === pkg ? `<span class="label">${escapeHtml(pkg)}</span>` :
+      `<span class="label">${escapeHtml(label)}</span><span class="pkg">${escapeHtml(pkg)}</span>`;
+  }
 
-    box.innerHTML = matches.map(a => `
-      <button class="app" data-pkg="${escapeHtml(a.packageName)}">
-        <img src="ksu://icon/${escapeHtml(a.packageName)}" alt="" onerror="this.style.visibility='hidden'">
-        <span class="grow">
-          <span class="label">${escapeHtml(a.appLabel || a.packageName)}</span><br>
-          <span class="pkg">${escapeHtml(a.packageName)}</span>
-        </span>
-      </button>`).join('');
+  // Android keeps one installer per app, shared by every user that has it.
+  function sharedNote() {
+    return users.length > 1 ? ' The installer also changes for other users that have the app.' : '';
+  }
 
-    box.querySelectorAll('.app').forEach(btn => {
-      btn.addEventListener('click', () => {
-        $('search').value = btn.dataset.pkg;
-        inspectPackage(btn.dataset.pkg);
-      });
+  function nameText(pkg) {
+    const label = labelOf(pkg);
+    return label === pkg ? pkg : `${label} (${pkg})`;
+  }
+
+  function filterValue() {
+    const checked = document.querySelector?.('input[name=filter]:checked');
+    return checked ? checked.value : 'all';
+  }
+
+  function shownApps() {
+    const q = $('search').value.trim().toLowerCase();
+    const filter = filterValue();
+    return apps.filter(a => {
+      if (filter === 'play' && a.installer !== PLAY) return false;
+      if (filter === 'other' && a.installer === PLAY) return false;
+      return !q || a.packageName.toLowerCase().includes(q) || (a.appLabel || '').toLowerCase().includes(q);
     });
+  }
+
+  function renderResults() {
+    const play = apps.filter(a => a.installer === PLAY).length;
+    $('countAll').textContent = apps.length;
+    $('countPlay').textContent = play;
+    $('countOther').textContent = apps.length - play;
+
+    const shown = shownApps();
+    const box = $('results');
+    const q = $('search').value.trim();
+    if (!shown.length) {
+      box.innerHTML = `<div class="meta empty">${apps.length ? 'No apps match.' : ''}${
+        validPackage(q) ? ` Press Enter to inspect <code>${escapeHtml(q)}</code>.` : ''}</div>`;
+    } else {
+      box.innerHTML = shown.map(a => {
+        const klass = a.installer === PLAY ? 'good' : a.installer === 'null' ? 'bad' : 'warn';
+        const label = a.appLabel || a.packageName;
+        return `
+        <div class="app${selected?.pkg === a.packageName ? ' current' : ''}" data-pkg="${escapeHtml(a.packageName)}">
+          <input type="checkbox" class="pick" aria-label="Select ${escapeHtml(label)}"${picked.has(a.packageName) ? ' checked' : ''}${busy ? ' disabled' : ''}>
+          <button class="open" title="Inspect ${escapeHtml(a.packageName)}">
+            <img src="ksu://icon/${escapeHtml(a.packageName)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+            <span class="grow">${nameLines(a.packageName)}<span class="badge ${klass}" title="Installer: ${escapeHtml(a.installer)}">${escapeHtml(installerName(a.installer))}</span></span>
+          </button>
+        </div>`;
+      }).join('');
+    }
+    $('selectShownBtn').classList.toggle('hidden', !shown.length || busy);
+    renderSelection();
+  }
+
+  function renderSelection() {
+    const n = picked.size;
+    $('selectionBar').classList.toggle('hidden', n === 0);
+    $('selectionCount').textContent = `${n} ${n === 1 ? 'app' : 'apps'} selected`;
+    $('repairSelectedBtn').textContent = `Repair ${n}`;
+    $('repairSelectedBtn').disabled = busy;
+    $('clearSelectionBtn').disabled = busy;
   }
 
   // KernelSU Next and APatch answer listPackages() from the manager's in-memory
@@ -499,31 +712,70 @@
     }
   }
 
+  // Fills in app names from the manager. The list works without them.
+  async function loadLabels() {
+    if (!window.ksu || typeof ksu.getPackagesInfo !== 'function') return false;
+    if (typeof ksu.listPackages === 'function' && !(await managerPackageNames()).length) return false;
+    const names = [...new Set(apps.flatMap(a => [a.packageName, a.installer]))]
+      .filter(n => validPackage(n) && !labels.has(n));
+    for (let i = 0; i < names.length; i += 100) {
+      const rows = JSON.parse(ksu.getPackagesInfo(JSON.stringify(names.slice(i, i + 100))));
+      rows.filter(x => !x.error && x.appLabel).forEach(x => labels.set(x.packageName, x.appLabel));
+    }
+    return true;
+  }
+
+  function sortApps() {
+    apps.forEach(a => { a.appLabel = labels.get(a.packageName) || ''; });
+    apps.sort((a, b) => (a.appLabel || a.packageName).localeCompare(b.appLabel || b.packageName));
+  }
+
+  async function loadUsers() {
+    try {
+      const r = await exec(backend('users'));
+      users = r.errno === 0 ? r.stdout.split(/\r?\n/).filter(Boolean).map(line => {
+        const [id, name, state] = line.split('\t');
+        return { id, name, state };
+      }).filter(u => /^\d+$/.test(u.id)) : [];
+    } catch (_) {
+      users = [];
+    }
+    const select = $('user');
+    select.innerHTML = users.map(u => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.name || 'User ' + u.id)}${
+      u.state === 'running' ? '' : ' (locked)'}</option>`).join('');
+    select.value = currentUser;
+    select.classList.toggle('hidden', users.length < 2);
+  }
+
   async function loadApps() {
     const state = $('loadState');
+    const user = currentUser;
     try {
-      const names = window.ksu && typeof ksu.listPackages === 'function' && typeof ksu.getPackagesInfo === 'function'
-        ? await managerPackageNames()
-        : [];
-      if (names.length) {
-        const info = [];
-        for (let i = 0; i < names.length; i += 100) {
-          const chunk = names.slice(i, i + 100);
-          const rows = JSON.parse(ksu.getPackagesInfo(JSON.stringify(chunk)));
-          info.push(...rows.filter(x => !x.error));
-        }
-        apps = info.sort((a,b) => (a.appLabel || a.packageName).localeCompare(b.appLabel || b.packageName));
-        state.textContent = `${apps.length} user apps loaded. Search is local and instant.`;
-      } else {
-        const r = await exec("pm list packages -3 --user 0 | sed 's/^package://' | sort");
-        if (r.errno !== 0) throw new Error(r.stderr || 'pm list packages failed');
-        apps = r.stdout.split(/\r?\n/).filter(Boolean).map(packageName => ({ packageName, appLabel: packageName }));
-        state.textContent = `${apps.length} user packages loaded. App names are unavailable, so search by package name.`;
+      const r = await exec(backend('apps', user));
+      if (r.errno !== 0) throw new Error((r.stderr || r.stdout || 'Could not list apps').trim());
+      if (user !== currentUser) return;
+      apps = r.stdout.split(/\r?\n/).filter(Boolean).map(line => {
+        const [packageName, installer] = line.split('\t');
+        return { packageName, installer: installer || 'null', appLabel: '' };
+      }).filter(a => validPackage(a.packageName));
+      sortApps();
+      state.textContent = `${apps.length} apps. Tap one to inspect it, or select several to repair them in a row.`;
+      renderResults();
+      if (await loadLabels() && user === currentUser) {
+        sortApps();
+        renderResults();
       }
-      renderResults($('search').value);
     } catch (e) {
-      state.textContent = 'Could not load app list: ' + e.message;
+      if (user === currentUser) state.textContent = 'Could not load app list: ' + e.message;
     }
+  }
+
+  function setBusy(value) {
+    busy = value;
+    ['refreshBtn', 'user', 'selectShownBtn'].forEach(id => { $(id).disabled = value; });
+    $('repairBtn').disabled = value || !selected;
+    $('clearEfuseBtn').disabled = value;
+    renderResults();
   }
 
   async function inspectPackage(pkg) {
@@ -540,20 +792,19 @@
     // post-repair metadata refresh.
     resetOperationUi();
 
-    busy = true;
-    $('inspectBtn').disabled = true;
-    $('repairBtn').disabled = true;
+    setBusy(true);
     $('details').classList.remove('hidden');
-    $('selectedPkg').textContent = pkg;
-    const app = appByPackage(pkg);
-    $('selectedLabel').textContent = app?.appLabel || pkg;
+    const user = users.find(u => u.id === currentUser);
+    $('selectedPkg').textContent = users.length > 1 ? `${pkg} · ${user?.name || 'User ' + currentUser}` : pkg;
+    $('selectedLabel').textContent = labelOf(pkg);
     $('status').textContent = 'Inspecting…';
     $('status').className = 'status';
     $('fields').innerHTML = '';
-    $('output').classList.add('hidden');
+    $('efuseNote').classList.add('hidden');
+    $('clearEfuseBtn').classList.add('hidden');
 
     try {
-      const r = await exec('sh ' + shellQuote(BACKEND) + ' inspect ' + shellQuote(pkg));
+      const r = await exec(backend('inspect', pkg, currentUser));
       if (r.errno !== 0) throw new Error((r.stderr || r.stdout || 'Inspection failed').trim());
       selected = { pkg, info: parseKV(r.stdout) };
       renderDetails(selected.info);
@@ -563,9 +814,8 @@
       $('status').className = 'status bad';
       $('fields').innerHTML = `<div class="meta">${escapeHtml(e.message)}</div>`;
     } finally {
-      busy = false;
-      $('inspectBtn').disabled = false;
-      $('repairBtn').disabled = !selected;
+      setBusy(false);
+      renderResults();
     }
   }
 
@@ -589,15 +839,17 @@
     const stale = fullyPlay && info.pairipDetected === 'true' && info.eFuseState === 'true';
     const btn = $('clearEfuseBtn');
     const note = $('efuseNote');
+    btn.classList.toggle('hidden', !stale);
+    note.classList.remove('warn');
     if (stale) {
-      btn.classList.remove('hidden');
       note.classList.remove('hidden');
       note.classList.add('warn');
       note.textContent = 'PAIRIP is present and a sticky eFuse=true preference remains even though PackageManager provenance is fully Google Play. This can leave a stale “not installed from Google Play” warning. Cleanup is optional and requires separate confirmation.';
+    } else if (info.eFuseState === 'locked') {
+      note.classList.remove('hidden');
+      note.textContent = 'This user is locked, so the app\'s preferences cannot be checked for a stale Play warning. Unlock it and refresh to check them.';
     } else {
-      btn.classList.add('hidden');
       note.classList.add('hidden');
-      note.classList.remove('warn');
       note.textContent = '';
     }
   }
@@ -607,7 +859,7 @@
     for (let i = 0; i < attempts; i++) {
       if (i > 0) await sleep(350);
       try {
-        const check = await exec('sh ' + shellQuote(BACKEND) + ' inspect ' + shellQuote(pkg));
+        const check = await exec(backend('inspect', pkg, currentUser));
         if (check.errno === 0) {
           const info = parseKV(check.stdout);
           selected = { pkg, info };
@@ -622,16 +874,24 @@
     throw lastError || new Error('Could not refresh package metadata.');
   }
 
+  // Updates the installer shown in the list after a repair.
+  async function refreshInstallers() {
+    try {
+      const r = await exec(backend('apps', currentUser));
+      if (r.errno !== 0) return;
+      const installers = new Map(r.stdout.split(/\r?\n/).filter(Boolean).map(line => line.split('\t')));
+      apps.forEach(a => { if (installers.has(a.packageName)) a.installer = installers.get(a.packageName) || 'null'; });
+      renderResults();
+    } catch (_) {}
+  }
+
   async function repairSelected() {
     if (!selected || busy) return;
     const pkg = selected.pkg;
-    if (!confirm(`Repair Google Play install provenance for:\n\n${pkg}\n\nThis may reinstall the app's currently installed APKs in place. App data should be preserved.`)) return;
+    if (!await askConfirm(`Repair ${labelOf(pkg)}?`,
+      `This sets Google Play as the installer of ${pkg}. If that is not enough, it reinstalls the app's current APKs as the Play Store. App data is kept.${sharedNote()}`)) return;
 
-    busy = true;
-    $('repairBtn').disabled = true;
-    $('clearEfuseBtn').disabled = true;
-    $('refreshBtn').disabled = true;
-    $('inspectBtn').disabled = true;
+    setBusy(true);
     const out = $('output');
     out.classList.remove('hidden');
     out.textContent = 'Starting repair…\n';
@@ -679,12 +939,87 @@
       $('progressStep').textContent = e.message;
       toast(title);
     } finally {
-      busy = false;
-      $('repairBtn').disabled = !selected;
-      $('clearEfuseBtn').disabled = false;
-      $('refreshBtn').disabled = false;
-      $('inspectBtn').disabled = false;
+      setBusy(false);
+      await refreshInstallers();
     }
+  }
+
+  // Repairs the selected apps one after another. One failure does not stop
+  // the others. Stop ends the run after the current app.
+  async function repairPicked() {
+    if (busy || !picked.size) return;
+    const pkgs = [...picked];
+    const names = pkgs.map(nameText);
+    if (!await askConfirm(`Repair ${pkgs.length} ${pkgs.length === 1 ? 'app' : 'apps'}?`,
+      `Each app gets Google Play as its installer, or is reinstalled from its current APKs as the Play Store. App data is kept. Only repair apps you own.${sharedNote()}`,
+      names, `Repair ${pkgs.length}`)) return;
+
+    setBusy(true);
+    stopBatch = false;
+    $('batch').classList.remove('hidden');
+    $('batchStopBtn').classList.remove('hidden');
+    $('batchStopBtn').disabled = false;
+    $('batchList').innerHTML = pkgs.map((p, i) => `
+      <li><details id="batchItem${i}">
+        <summary><span class="grow">${nameLines(p)}</span>
+        <span id="batchStatus${i}" class="status">Waiting</span></summary>
+        <pre id="batchOut${i}"></pre>
+      </details></li>`).join('');
+    $('batch').scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    await allowPaint();
+
+    const results = { ok: 0, warn: 0, failed: 0, skipped: 0 };
+    for (let i = 0; i < pkgs.length; i++) {
+      const status = $('batchStatus' + i);
+      if (stopBatch) {
+        status.textContent = 'Skipped';
+        results.skipped++;
+        continue;
+      }
+      $('batchTitle').textContent = `Repairing ${i + 1} of ${pkgs.length}`;
+      $('batchSummary').textContent = labelOf(pkgs[i]);
+      status.innerHTML = '<span class="spinner"></span>Repairing';
+      status.className = 'status warn';
+      let text = '';
+      try {
+        const r = await runLongBackend('repair', pkgs[i], t => { text = t; });
+        text = r.stdout || text;
+        if (r.errno === 0) {
+          status.textContent = 'Repaired';
+          status.className = 'status good';
+          results.ok++;
+          picked.delete(pkgs[i]);
+        } else if (r.errno === 2 || r.errno === 3) {
+          status.textContent = 'Check';
+          status.className = 'status warn';
+          results.warn++;
+        } else {
+          throw new Error('exited with code ' + r.errno);
+        }
+      } catch (e) {
+        text += `\n\nERROR: ${e.message}`;
+        // A repair that is still running must not overlap the next one.
+        const running = /still running/.test(e.message);
+        if (running) stopBatch = true;
+        status.textContent = running ? 'Still running' : 'Failed';
+        status.className = 'status bad';
+        results.failed++;
+      }
+      $('batchOut' + i).textContent = text.trim();
+      $('batchBar').style.width = ((i + 1) / pkgs.length * 100) + '%';
+    }
+
+    const parts = [`${results.ok} repaired`];
+    if (results.warn) parts.push(`${results.warn} need a check`);
+    if (results.failed) parts.push(`${results.failed} failed`);
+    if (results.skipped) parts.push(`${results.skipped} skipped`);
+    $('batchTitle').textContent = stopBatch ? 'Stopped' : 'Done';
+    $('batchSummary').textContent = parts.join(', ') + '. Tap an app to see its transcript. Failed apps stay selected.';
+    $('batchStopBtn').classList.add('hidden');
+    toast(parts.join(', '));
+    await refreshInstallers();
+    if (selected) await refreshSelectedInfo(selected.pkg, 1).catch(() => {});
+    setBusy(false);
   }
 
   async function clearEfuseSelected() {
@@ -700,13 +1035,11 @@
       return;
     }
 
-    if (!confirm(`Clear the detected stale Play-protection warning flag for:\n\n${pkg}\n\nThis only changes the detected eFuse=true preference to false. A backup of that preference file will be created first.`)) return;
+    if (!await askConfirm(`Clear the stale Play warning of ${labelOf(pkg)}?`,
+      'This only changes the detected eFuse=true preference to false. A backup of that preference file is made first.',
+      [], 'Clear')) return;
 
-    busy = true;
-    $('repairBtn').disabled = true;
-    $('clearEfuseBtn').disabled = true;
-    $('refreshBtn').disabled = true;
-    $('inspectBtn').disabled = true;
+    setBusy(true);
     const out = $('output');
     out.classList.remove('hidden');
     out.textContent = 'Starting cleanup…\n';
@@ -746,28 +1079,64 @@
       $('progressStep').textContent = e.message;
       toast('Cleanup failed');
     } finally {
-      busy = false;
-      $('repairBtn').disabled = !selected;
-      $('clearEfuseBtn').disabled = false;
-      $('refreshBtn').disabled = false;
-      $('inspectBtn').disabled = false;
+      setBusy(false);
     }
   }
 
   let searchTimer;
   $('search').addEventListener('input', () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => renderResults($('search').value), 70);
+    searchTimer = setTimeout(renderResults, 70);
   });
   $('search').addEventListener('keydown', e => {
-    if (e.key === 'Enter') inspectPackage($('search').value);
+    if (e.key !== 'Enter') return;
+    const shown = shownApps();
+    inspectPackage(shown.length === 1 ? shown[0].packageName : $('search').value);
   });
-  $('inspectBtn').addEventListener('click', () => inspectPackage($('search').value));
+  document.querySelectorAll('input[name=filter]').forEach(radio => radio.addEventListener('change', renderResults));
+  $('results').addEventListener('click', e => {
+    const row = e.target.closest('.app');
+    if (!row) return;
+    if (e.target.classList.contains('pick')) {
+      if (e.target.checked) picked.add(row.dataset.pkg); else picked.delete(row.dataset.pkg);
+      renderSelection();
+    } else if (e.target.closest('.open')) {
+      // Rendering replaces the row, so move the focus to the details.
+      inspectPackage(row.dataset.pkg).then(() => $('details').focus({ preventScroll: true }));
+      $('details').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
+  $('selectShownBtn').addEventListener('click', () => {
+    shownApps().forEach(a => picked.add(a.packageName));
+    renderResults();
+  });
+  $('clearSelectionBtn').addEventListener('click', () => {
+    picked.clear();
+    renderResults();
+  });
+  $('user').addEventListener('change', () => {
+    if (busy) return;
+    currentUser = $('user').value;
+    picked.clear();
+    selected = null;
+    apps = [];
+    $('details').classList.add('hidden');
+    $('batch').classList.add('hidden');
+    $('loadState').textContent = 'Loading apps…';
+    renderResults();
+    loadApps();
+  });
   $('refreshBtn').addEventListener('click', () => selected && inspectPackage(selected.pkg));
   $('repairBtn').addEventListener('click', repairSelected);
   $('clearEfuseBtn').addEventListener('click', clearEfuseSelected);
+  $('repairSelectedBtn').addEventListener('click', repairPicked);
+  $('batchStopBtn').addEventListener('click', () => {
+    stopBatch = true;
+    $('batchStopBtn').disabled = true;
+    $('batchSummary').textContent = 'Stopping after the current app…';
+  });
 
-  loadApps();
+  loadUsers().then(loadApps);
 })();
 </script>
 </body>

@@ -22,7 +22,7 @@ class LargePackageDumpTests(unittest.TestCase):
         self.mock('dumpsys', f'cat "{self.root / "dump"}"')
         self.mock('cmd', 'echo "package:com.android.vending uid:10144"')
         self.mock('su', 'echo Success')
-        self.mock('am', 'exit 0')
+        self.mock('am', 'case "$*" in get-started-user-state*) echo RUNNING_UNLOCKED ;; esac')
         (self.root / 'dump').write_text(
             'x' * (256 * 1024) + '\n'
             '    versionName=1.2.3\n'
@@ -39,8 +39,8 @@ class LargePackageDumpTests(unittest.TestCase):
         path.write_text('#!/bin/sh\n' + body + '\n')
         path.chmod(0o755)
 
-    def run_tool(self, action):
-        return subprocess.run(['bash', str(SCRIPT), action, 'com.anthropic.claude'],
+    def run_tool(self, action, *args):
+        return subprocess.run(['bash', str(SCRIPT), action, 'com.anthropic.claude', *args],
                               env=self.env, capture_output=True, text=True)
 
     def test_inspect_large_dump(self):
@@ -98,9 +98,65 @@ esac''')
         (self.root / 'after').write_text(self.good_dump)
         (self.root / 'commit').write_text('Success\n')
 
-    def run_tool(self, action):
-        return subprocess.run(['bash', str(self.script), action, 'com.anthropic.claude'],
+    def run_tool(self, action, *args):
+        return subprocess.run(['bash', str(self.script), action, 'com.anthropic.claude', *args],
                               env=self.env, capture_output=True, text=True)
+
+    def run_raw(self, *args):
+        return subprocess.run(['bash', str(self.script), *args],
+                              env=self.env, capture_output=True, text=True)
+
+    def test_repair_in_another_user_targets_that_user(self):
+        self.needs_reinstall()
+        self.mock('am', f'''case "$*" in get-started-user-state*) echo RUNNING_UNLOCKED ;;
+ *) echo "$*" >> "{self.root / 'am.log'}" ;; esac''')
+        self.mock('pm', f'''echo "$*" >> "{self.root / 'pm.log'}"
+case "$*" in *--user\\ 10*) echo package:{self.root}/installed/base.apk ;; esac''')
+        self.mock('cmd', '''case "$*" in *--user\\ 10*) echo "package:com.android.vending uid:1010144" ;;
+ *) echo "package:com.android.vending uid:10144" ;; esac''')
+        result = self.run_tool('repair', '10')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Play Store UID: 1010144', result.stdout)
+        su = (self.root / 'su.log').read_text()
+        self.assertIn("1010144 -c cmd package install-create -r -i 'com.android.vending' --install-reason 4 --user '10'", su)
+        self.assertIn('user=10\n', result.stdout)
+        self.assertNotIn('force-stop com.', (self.root / 'am.log').read_text())
+        self.assertIn('force-stop --user 10 com.android.vending', (self.root / 'am.log').read_text())
+        self.assertNotIn('--user 0', (self.root / 'pm.log').read_text())
+        # Not installed for the main user.
+        result = self.run_tool('inspect')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('not installed for user 0', result.stderr)
+
+    def test_invalid_user_is_rejected(self):
+        for user in ('x', '-1', '1 0', '010', '00'):
+            result = self.run_tool('inspect', user)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('Invalid user ID', result.stderr)
+
+    def test_locked_user_hides_preferences_and_blocks_cleanup(self):
+        _, pref = self.efuse_pref('<boolean name="eFuse" value="true" />\n')
+        self.mock('am', 'case "$*" in get-started-user-state*) echo RUNNING_LOCKED ;; esac')
+        result = self.run_tool('inspect')
+        self.assertIn('eFuseState=locked\n', result.stdout)
+        result = self.run_tool('clear-efuse')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('is locked', result.stderr)
+        self.assertIn('value="true"', pref.read_text())
+
+    def test_lists_users_and_apps(self):
+        self.mock('pm', '''case "$*" in
+ "list users") printf 'Users:\\n\\tUserInfo{0:Owner:4c13} running\\n\\tUserInfo{10:Private space:1090}\\n' ;;
+ "list packages -3 -i --user 10") printf 'package:b.app  installer=null\\npackage:a.app  installer=com.android.vending\\n' ;;
+ *) exit 1 ;;
+esac''')
+        result = self.run_raw('users')
+        self.assertEqual(result.stdout, '0\tOwner\trunning\n10\tPrivate space\tstopped\n')
+        result = self.run_raw('apps', '10')
+        self.assertEqual(result.stdout, 'a.app\tcom.android.vending\nb.app\tnull\n')
+        result = self.run_raw('apps', '11')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Could not list the apps of user 11', result.stderr)
 
     def needs_reinstall(self):
         (self.root / 'dump').write_text(self.good_dump.replace(
@@ -176,6 +232,7 @@ esac''')
         self.assertIn('value="false"', pref.read_text())
         backups = list((self.root / 'adb/play_provenance_repair/backups').iterdir())
         self.assertEqual(len(backups), 1)
+        self.assertTrue(backups[0].name.startswith('com.anthropic.claude.user0.license.xml.'), backups[0].name)
         self.assertIn('value="true"', backups[0].read_text())
         self.assertEqual(list(prefs.glob('.playfix*')), [])
 
@@ -213,7 +270,8 @@ esac''')
                                   '<boolean name="eFuse" value="false" /></map>\n')
         result = self.run_tool('inspect')
         self.assertIn('eFuseState=false\n', result.stdout)
-        self.mock('am', f'echo "$*" >> "{self.root / 'am.log'}"')
+        self.mock('am', f'''case "$*" in get-started-user-state*) echo RUNNING_UNLOCKED ;;
+ *) echo "$*" >> "{self.root / 'am.log'}" ;; esac''')
         result = self.run_tool('clear-efuse')
         self.assertEqual(result.returncode, 1)
         self.assertIn('not currently true', result.stderr)

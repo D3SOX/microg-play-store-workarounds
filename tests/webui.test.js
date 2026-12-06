@@ -10,7 +10,7 @@ function harness(exec, { ksu, now = Date.now } = {}) {
   const document = {
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, {
-        textContent: '', value: '', style: {}, classList: { add() {}, remove() {} },
+        textContent: '', value: '', style: {}, classList: { add() {}, remove() {}, toggle() {} },
       });
       return elements.get(id);
     },
@@ -19,7 +19,8 @@ function harness(exec, { ksu, now = Date.now } = {}) {
     setInterval: () => 1, clearInterval() {}, Date: { now }, console });
   const end = script.indexOf('  let searchTimer;');
   vm.runInContext(script.slice(0, end) + `
-    globalThis.api = { runLongBackend, repairSelected, statusFor, loadApps, apps: () => apps,
+    globalThis.api = { runLongBackend, repairSelected, repairPicked, statusFor, loadApps, apps: () => apps,
+      picked, setUser(id) { currentUser = id; },
       configure(mock) { exec = mock; sleep = async () => {}; allowPaint = async () => {};
         selected = { pkg: 'com.example.app', info: {} }; }
     };
@@ -69,7 +70,7 @@ for (const [errno, transcript, expected] of [
       if (command.includes('& echo $!')) return reply('123');
       if (command.includes('alive=1')) return reply(`rc=${errno}\nalive=0\n`);
       if (command.startsWith('cat ')) return reply(transcript);
-      if (command.includes(' inspect ')) return reply('metadata unavailable', 1);
+      if (command.includes("'inspect'")) return reply('metadata unavailable', 1);
       return reply();
     });
     await api.repairSelected();
@@ -87,28 +88,88 @@ test('missing provenance is unknown; explicit null is known unattributed', () =>
     .toBe('Not Play-attributed');
 });
 
-test('waits for the manager app cache that a cold shortcut launch fills late', async () => {
+test('lists apps with their installer and fills in names once the manager cache is ready', async () => {
   let calls = 0;
   const ksu = {
     listPackages: () => JSON.stringify(++calls < 3 ? [] : ['com.example.app']),
-    getPackagesInfo: names => JSON.stringify(JSON.parse(names).map(packageName => ({ packageName, appLabel: 'Example' }))),
+    getPackagesInfo: names => JSON.stringify(JSON.parse(names).map(packageName =>
+      packageName === 'org.fdroid.basic' ? { packageName, appLabel: 'F-Droid' } :
+        packageName === 'com.example.app' ? { packageName, appLabel: 'Example' } : { packageName, error: 'not found' })),
   };
-  const { api, element } = harness(async () => { throw new Error('unexpected exec'); }, { ksu });
+  const commands = [];
+  const { api, element } = harness(async command => {
+    commands.push(command);
+    return reply('com.example.app\tnull\nme.other.app\torg.fdroid.basic\n');
+  }, { ksu });
   await api.loadApps();
+  expect(commands).toEqual([`'sh' '/data/adb/modules/play_provenance_repair/playfix.sh' 'apps' '0'`]);
   expect(calls).toBe(3);
-  expect(api.apps().map(a => a.appLabel)).toEqual(['Example']);
-  expect(element('loadState').textContent).toBe('1 user apps loaded. Search is local and instant.');
+  expect(api.apps().map(a => [a.appLabel, a.installer])).toEqual([['Example', 'null'], ['', 'org.fdroid.basic']]);
+  expect(element('countOther').textContent).toBe(2);
+  expect(element('results').innerHTML).toContain('>F-Droid</span>');
+  expect(element('results').innerHTML).toContain('>No installer</span>');
 });
 
-test('falls back to pm when the manager app cache stays empty', async () => {
+test('keeps package names when the manager cache stays empty', async () => {
   let time = 0;
-  const ksu = { listPackages: () => '[]', getPackagesInfo: () => '[]' };
-  const { api, element } = harness(async command => {
-    time = 0;
-    expect(command).toStartWith('pm list packages -3');
-    return reply('com.example.app\n');
-  }, { ksu, now: () => (time += 1000) });
+  const ksu = { listPackages: () => '[]', getPackagesInfo: () => { throw new Error('not called'); } };
+  const { api, element } = harness(async () => reply('com.example.app\tcom.android.vending\n'),
+    { ksu, now: () => (time += 1000) });
   await api.loadApps();
   expect(api.apps().map(a => a.packageName)).toEqual(['com.example.app']);
-  expect(element('loadState').textContent).toStartWith('1 user packages loaded.');
+  expect(element('countPlay').textContent).toBe(1);
+  expect(element('loadState').textContent).toStartWith('1 apps.');
+});
+
+test('backend commands name the selected user', async () => {
+  let launch = '';
+  const { api } = harness(async command => {
+    if (command.includes('& echo $!')) { launch = command; return reply('123'); }
+    if (command.includes('alive=1')) return reply('rc=0\nalive=0\n');
+    return reply('SUCCESS\n');
+  });
+  api.setUser('10');
+  await api.runLongBackend('repair', 'com.example.app');
+  expect(launch).toContain(`'repair' 'com.example.app' '10'`);
+});
+
+test('a batch repairs every selected app, keeps going after a failure, and keeps failures selected', async () => {
+  const rcs = { 'a.app': 0, 'b.app': 1, 'c.app': 2 };
+  const launched = [];
+  let current = '';
+  const { api, element } = harness(async command => {
+    if (command.includes('& echo $!')) {
+      current = command.match(/'repair' '([^']+)'/)[1];
+      launched.push(current);
+      return reply('123');
+    }
+    if (command.includes('alive=1')) return reply(`rc=${rcs[current]}\nalive=0\n`);
+    if (command.startsWith('cat ')) return reply(`transcript of ${current}\n`);
+    return reply();
+  });
+  ['a.app', 'b.app', 'c.app'].forEach(p => api.picked.add(p));
+  await api.repairPicked();
+  expect(launched).toEqual(['a.app', 'b.app', 'c.app']);
+  expect(['batchStatus0', 'batchStatus1', 'batchStatus2'].map(id => element(id).textContent))
+    .toEqual(['Repaired', 'Failed', 'Check']);
+  expect(element('batchOut1').textContent).toContain('transcript of b.app');
+  expect(element('batchSummary').textContent).toStartWith('1 repaired, 1 need a check, 1 failed.');
+  expect([...api.picked]).toEqual(['b.app', 'c.app']);
+});
+
+test('a batch stops when a repair is still running', async () => {
+  const launched = [];
+  let time = 0;
+  const { api, element } = harness(async command => {
+    if (command.includes('& echo $!')) { launched.push(command); return reply('123'); }
+    if (command.includes('alive=1')) return reply('rc=pending\nalive=1\n');
+    return reply();
+  }, { now: () => (time += 60 * 1000) });
+  ['a.app', 'b.app'].forEach(p => api.picked.add(p));
+  await api.repairPicked();
+  expect(launched.length).toBe(1);
+  expect(element('batchStatus0').textContent).toBe('Still running');
+  expect(element('batchStatus1').textContent).toBe('Skipped');
+  expect(element('batchOut0').textContent).toContain('still running');
+  expect(element('repairSelectedBtn').disabled).toBe(false);
 });
