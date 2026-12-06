@@ -31,8 +31,9 @@ if [[ -n "${RELEASE_TAG:-}" ]]; then
   RELEASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
 fi
 
-# Module metadata is the source of truth for archive names.
-for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-updater; do
+# Module metadata is the source of truth for archive names. The playstore-base
+# ZIP has no APKs. Its installer copies the installed Play Store and GmsCore.
+for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-updater playstore-base/module-src; do
   MODDIR="$ROOT/modules/$MODULE"
   ID=$(sed -n 's/^id=//p' "$MODDIR/module.prop")
   VERSION=$(sed -n 's/^version=//p' "$MODDIR/module.prop")

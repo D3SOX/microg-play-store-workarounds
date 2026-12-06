@@ -21,7 +21,7 @@ Tell the user which of the README's [supported setups](README.md#supported-setup
 - Ask the user before every change: installing, enabling, or disabling a module, rebooting, writing anything under `/data` or `/system`, or uninstalling an app. Say what you will run and why. Read and back up any file before you overwrite it.
 - Tell the user when a step needs them on the phone, such as tapping a module's Action button, signing in to the Play Store, or running the integrity checker, and wait for their result.
 - The user provides the Play Store APK. Verify its signer as the [`playstore-base` README](modules/playstore-base/README.md#choose-a-play-store-apk) describes, and stop if it does not match.
-- If GmsCore is a normal app, or its system copy is the module's `/product/priv-app/PrebuiltGmsCore`, pull the installed GmsCore APK from the phone and build `playstore-base` with it. Check that its signer matches the installed GmsCore.
+- On a ROM without FakeStore, install the Play Store APK with `adb install`, then flash the `playstore-base` ZIP from the latest release. It copies the installed Play Store and GmsCore. Read the installer output and check that it copied both. On a ROM with FakeStore, build `playstore-base` with the Play Store APK.
 - Before you uninstall microG Companion, save the list of apps that name it as their installer. After the Play Store works, offer to repair them with `play-provenance-repair`.
 - Never print or copy logcat lines from microG's authenticator. They can contain OAuth tokens.
 - Do not copy fingerprints, patch levels, or keyboxes from the README or from old guides. Generate them with the tools the README names, or ask the user.
