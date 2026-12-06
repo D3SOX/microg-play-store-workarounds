@@ -24,6 +24,8 @@ installed_apk() {
 
 # Prints the SHA-256 of the signing certificate that PackageManager verified
 # for the installed package, or nothing if it has more than one or none.
+# PackageManager prints it with the package's domain verification state, which
+# the Play Store and microG have because they handle web links.
 installed_signer() {
     dumpsys package "$1" 2>/dev/null |
         sed -n 's/^[[:space:]]*Signatures: \[\([0-9A-Fa-f:]*\)\][[:space:]]*$/\1/p' |
