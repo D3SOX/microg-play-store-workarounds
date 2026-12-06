@@ -2,7 +2,7 @@
 
 # Pauses the filter so the Play Store can download apps, or turns it back on.
 #   toggle.sh          pause, or resume if paused
-#   toggle.sh resume   resume if paused (service.sh calls this when time is up)
+#   toggle.sh resume   resume if the pause has ended (service.sh checks this)
 
 STATE="/data/adb/playstore_xray_privacy_filter"
 BOOTLOG="$STATE/boot.log"
@@ -10,11 +10,18 @@ CHAIN="playstore_xray"
 DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
 DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
 
-# /dev is tmpfs, so a reboot always ends the pause. Holds the resume time.
+# /dev is tmpfs, so a reboot always ends the pause. Holds the resume time in
+# seconds since boot, which clock changes cannot move.
 PAUSED="/dev/playstore_xray_privacy_filter.paused"
+LOCK="/dev/playstore_xray_privacy_filter.lock"
 PAUSE_SECONDS=600
 
 TABLES="iptables:filter ip6tables:filter iptables:nat"
+
+uptime_seconds() {
+    UPTIME="$(cat /proc/uptime)"
+    echo "${UPTIME%%.*}"
+}
 
 log() {
     echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$BOOTLOG"
@@ -26,16 +33,25 @@ pause() {
         echo "Check $BOOTLOG."
         return 1
     fi
-    UNTIL=$(($(date +%s) + PAUSE_SECONDS))
-    echo "$UNTIL" > "$PAUSED"
+    if ! echo "$(($(uptime_seconds) + PAUSE_SECONDS))" > "$PAUSED"; then
+        rm -f "$PAUSED"
+        echo "Could not record the pause, so the filter stays on."
+        return 1
+    fi
+    if [ -f "$DOWNLOAD_MARKER" ] &&
+            ! pm enable --user 0 "$DOWNLOAD_COMPONENT" >/dev/null 2>&1; then
+        rm -f "$PAUSED"
+        log "ERROR could not enable Play Store DownloadService; not paused"
+        echo "Could not enable the Play Store's DownloadService, so the filter stays on."
+        return 1
+    fi
     for SPEC in $TABLES; do
         while "${SPEC%:*}" -w -t "${SPEC#*:}" -D OUTPUT -j "$CHAIN" 2>/dev/null; do :; done
     done
-    [ ! -f "$DOWNLOAD_MARKER" ] || pm enable --user 0 "$DOWNLOAD_COMPONENT" >/dev/null 2>&1
     dumpsys deviceidle whitelist +com.android.vending >/dev/null 2>&1
     log "paused for $PAUSE_SECONDS seconds"
 
-    AT="$(date -d "@$UNTIL" '+%H:%M' 2>/dev/null)"
+    AT="$(date -d "@$(($(date +%s) + PAUSE_SECONDS))" '+%H:%M' 2>/dev/null)"
     echo "Privacy filter paused${AT:+ until $AT}."
     echo
     echo "The Play Store can now reach all hosts and download apps."
@@ -64,7 +80,17 @@ resume() {
     echo "Privacy filter is on again."
 }
 
+# One change at a time, so a resume from the watchdog cannot remove the marker
+# of a pause that started after it.
+exec 9>"$LOCK"
+flock 9
+
 case "$1" in
-    resume) [ ! -f "$PAUSED" ] || resume ;;
+    resume)
+        # A missing or unreadable resume time also ends the pause.
+        [ -f "$PAUSED" ] || exit 0
+        UNTIL="$(cat "$PAUSED" 2>/dev/null)"
+        [ "$(uptime_seconds)" -lt "${UNTIL:-0}" ] 2>/dev/null || resume
+        ;;
     *) if [ -f "$PAUSED" ]; then resume; else pause; fi ;;
 esac

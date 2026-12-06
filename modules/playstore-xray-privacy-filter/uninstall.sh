@@ -25,7 +25,7 @@ for PF in "$PIDFILE" "$OLD_PIDFILE"; do
         fi
     fi
 done
-rm -f "$PIDFILE" /dev/playstore_xray_privacy_filter.paused
+rm -f "$PIDFILE" /dev/playstore_xray_privacy_filter.paused /dev/playstore_xray_privacy_filter.lock
 
 # Restore DownloadService only if this module was the thing that disabled it.
 # Root managers usually run this script early in boot, before PackageManager

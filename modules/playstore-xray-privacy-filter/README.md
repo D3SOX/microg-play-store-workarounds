@@ -65,7 +65,7 @@ Flash the ZIP in APatch, KernelSU, or a compatible module manager, then reboot. 
 
 Tap the module's Action button to pause the filter for 10 minutes. The module removes its firewall rules, re-enables `DownloadService` if the module disabled it, and adds the Play Store back to the device-idle whitelist. The Play Store can then download and update apps. No reboot is needed.
 
-Tap the Action button again when the installation finishes. Otherwise the filter turns back on after 10 minutes, or at the next reboot if that comes first. Downloads that are still running then stop. The boot log records each pause and resume.
+Tap the Action button again when the installation finishes. Otherwise the filter turns back on after 10 minutes, or at the next reboot if that comes first. Downloads that are still running then stop. The boot log records each pause and resume. The Action button's output says whether it paused or resumed the filter, so tapping it while the filter is paused turns it back on. If the module cannot enable `DownloadService`, it does not pause.
 
 While the filter is paused, the Play Store can update every app it is allowed to replace. Android normally refuses an update signed with a different key, so the Play Store cannot replace microG's GmsCore with Google Play Services. A signature-bypass module, such as CorePatch with "Disable signature comparison" turned on, removes that check. Turn that option off before you pause the filter, or block updates for microG with a module such as [zygisk-detach](https://github.com/j-hc/zygisk-detach).
 
@@ -117,6 +117,7 @@ These boot log messages point to a problem:
 | `ERROR failed: ...` and `filtering is incomplete` | A firewall command failed, and some Play Store traffic may not be filtered. The log shows the failing command. |
 | `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store for the main user. |
 | `could not query Play Store DownloadService` | The module could not tell whether `DownloadService` is enabled and left it unchanged. |
+| `could not turn the filter back on` | A pause ended, but a firewall command failed. The filter stays off, and the module tries again every 30 seconds. Reboot to restore it. |
 
 Versions before 1.5 checked `DownloadService` before user 0 was unlocked. Android hid the service from that check, so the module logged `Play Store DownloadService already disabled` and left it enabled. The first boot with 1.5 disables it.
 

@@ -200,10 +200,7 @@ fi
 DELAY="$WATCH_SECONDS"
 WAITED=0
 while sleep "$WATCH_SECONDS"; do
-    UNTIL="$(cat "$PAUSED" 2>/dev/null)"
-    if [ -n "$UNTIL" ] && [ "$(date +%s)" -ge "$UNTIL" ]; then
-        sh "$MODDIR/toggle.sh" resume >/dev/null
-    fi
+    [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
 
     WAITED=$((WAITED + WATCH_SECONDS))
     [ "$WAITED" -ge "$DELAY" ] || continue

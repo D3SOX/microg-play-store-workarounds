@@ -6,6 +6,10 @@ import tempfile
 import time
 import unittest
 
+def uptime():
+    return int(float(Path('/proc/uptime').read_text().split()[0]))
+
+
 MODULE = Path(__file__).resolve().parents[1] / 'modules/playstore-xray-privacy-filter'
 UID = '10144'
 
@@ -26,6 +30,7 @@ class PrivacyFilterTests(unittest.TestCase):
             for old, new in (('/data/adb/playstore_xray_privacy_filter', self.state),
                              ('/dev/playstore_xray_privacy_filter.xray.pid', self.root / 'xray.pid'),
                              ('/dev/playstore_xray_privacy_filter.paused', self.paused),
+                             ('/dev/playstore_xray_privacy_filter.lock', self.root / 'lock'),
                              ('/data/system/packages.list', self.root / 'packages.list')):
                 script = script.replace(old, str(new))
             (self.moddir / name).write_text(script)
@@ -194,7 +199,7 @@ esac''')
         result = self.run_toggle()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Privacy filter paused', result.stdout)
-        self.assertAlmostEqual(int(self.paused.read_text()), time.time() + 600, delta=10)
+        self.assertAlmostEqual(int(self.paused.read_text()), uptime() + 600, delta=10)
         rules = self.rules()
         for rule in ('iptables -w -t filter -D OUTPUT -j playstore_xray',
                      'ip6tables -w -t filter -D OUTPUT -j playstore_xray',
@@ -220,7 +225,7 @@ esac''')
 
     def test_action_resumes_paused_filter(self):
         self.mark_download_service()
-        self.paused.write_text(f'{int(time.time()) + 600}\n')
+        self.paused.write_text(f'{uptime() + 600}\n')
         result = self.run_toggle()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('on again', result.stdout)
@@ -233,8 +238,25 @@ esac''')
         self.assertIn('disable --user 0 com.android.vending/', (self.root / 'pm.log').read_text())
         self.assertIn('whitelist -com.android.vending', (self.root / 'dumpsys.log').read_text())
 
+    def test_failed_download_service_enable_keeps_filter_on(self):
+        (self.root / 'hooked').touch()
+        self.mark_download_service()
+        self.mock(self.bin / 'pm', 'exit 1')
+        result = self.run_toggle()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('filter stays on', result.stdout)
+        self.assertFalse(self.paused.exists())
+        self.assertFalse((self.root / 'rules').read_text().count(' -D '))
+
+    def test_unreadable_resume_time_ends_pause(self):
+        self.state.mkdir()
+        self.paused.write_text('')
+        self.run_toggle('resume')
+        self.assertFalse(self.paused.exists())
+        self.assertIn('resumed', self.bootlog())
+
     def test_failed_resume_stays_paused(self):
-        self.paused.write_text(f'{int(time.time()) + 600}\n')
+        self.paused.write_text(f'{uptime() + 600}\n')
         (self.root / 'fail').write_text('-I OUTPUT\n')
         result = self.run_toggle()
         self.assertNotEqual(result.returncode, 0)
@@ -248,13 +270,13 @@ esac''')
 
     def test_watchdog_resumes_when_pause_ends(self):
         self.mark_download_service()
-        self.paused.write_text(f'{int(time.time()) + 600}\n')
+        self.paused.write_text(f'{uptime() + 600}\n')
         (self.root / 'watch_limit').write_text('2')
         self.run_script('service.sh')
         self.assertTrue(self.paused.exists())
         self.assertNotIn('resumed', self.bootlog())
 
-        self.paused.write_text(f'{int(time.time()) - 1}\n')
+        self.paused.write_text(f'{uptime() - 1}\n')
         (self.root / 'watch').unlink()
         self.run_script('service.sh')
         self.assertFalse(self.paused.exists())

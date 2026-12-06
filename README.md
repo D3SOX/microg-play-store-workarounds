@@ -333,7 +333,7 @@ The Store is running from the system copy without its `/data/app` update. Instal
 
 ### Downloads stay on Pending
 
-If the privacy filter is enabled, this is intended. Tap its Action button to [pause it](modules/playstore-xray-privacy-filter/README.md#pause-to-install-apps) for 10 minutes. Otherwise see [Downloads stay pending](modules/playstore-base/README.md#downloads-stay-pending).
+If the privacy filter is on, this is intended. Tap its Action button to [pause it](modules/playstore-xray-privacy-filter/README.md#pause-to-install-apps) for 10 minutes. If downloads stay pending without the filter or while it is paused, see [Downloads stay pending](modules/playstore-base/README.md#downloads-stay-pending).
 
 ### An app is `UNRECOGNIZED_VERSION` or `UNLICENSED`
 
