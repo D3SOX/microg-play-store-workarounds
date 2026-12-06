@@ -43,13 +43,14 @@ class ReleaseTests(unittest.TestCase):
         xray = json.loads((self.root / 'dist/playstore_xray_privacy_filter.json').read_text())
         self.assertTrue(xray['zipUrl'].endswith('-arm64.zip'))
         self.assertTrue((self.root / 'dist/omk_keybox_updater.json').exists())
-        self.assertFalse((self.root / 'dist/playstore_base.json').exists())
-        for module in ('play-provenance-repair', 'playstore-xray-privacy-filter', 'omk-keybox-updater'):
+        base = json.loads((self.root / 'dist/playstore_base.json').read_text())
+        self.assertRegex(base['zipUrl'], r'/playstore_base-v[0-9.]+\.zip$')
+        for module in ('play-provenance-repair', 'playstore-xray-privacy-filter', 'omk-keybox-updater',
+                       'playstore-base/module-src'):
             prop = (ROOT / 'modules' / module / 'module.prop').read_text()
             update_json = next(line.split('=', 1)[1] for line in prop.splitlines() if line.startswith('updateJson='))
             self.assertTrue(update_json.startswith(
                 'https://github.com/D3SOX/microg-play-store-workarounds/releases/latest/download/'), module)
-        self.assertNotIn('updateJson=', (ROOT / 'modules/playstore-base/module-src/module.prop').read_text())
 
     def test_rejects_inconsistent_metadata(self):
         for key, value in (('version', 'v1.2'), ('versionCode', 'x'), ('versionCode', '07'),
@@ -67,6 +68,9 @@ class ReleaseTests(unittest.TestCase):
         xray = (self.root / 'modules/playstore-xray-privacy-filter/module.prop').read_text()
         xray_version = next(line.split('=', 1)[1] for line in xray.splitlines()
                             if line.startswith('version='))
+        base = (self.root / 'modules/playstore-base/module-src/module.prop').read_text()
+        base_version = next(line.split('=', 1)[1] for line in base.splitlines()
+                            if line.startswith('version='))
         # Local build output must never reach release archives.
         (self.root / 'modules/playstore-base/playstore_base.zip').write_text('apk inside')
         (self.root / 'modules/playstore-base/module-src/system/product/priv-app/FakeStore/FakeStore.apk').write_text('apk')
@@ -76,6 +80,7 @@ class ReleaseTests(unittest.TestCase):
         files = sorted(p.name for p in (self.root / 'dist').iterdir())
         self.assertEqual(files, ['omk_keybox_updater-v1.1.zip',
                                 'play_provenance_repair-v9.8.7.zip',
+                                f'playstore_base-v{base_version}.zip',
                                 'playstore_base_module_source.zip',
                                 f'playstore_xray_privacy_filter-v{xray_version}-arm64.zip'])
         for name in files:
@@ -83,6 +88,10 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIsNone(archive.testzip())
                 names = archive.namelist()
                 self.assertFalse([n for n in names if n.endswith(('.zip', '.apk', 'bin/xray'))], name)
+                if name.startswith('playstore_base-v'):
+                    self.assertIn('module.prop', names)
+                    self.assertIn('customize.sh', names)
+                    self.assertIn('apksig.awk', names)
                 if name.startswith('play_provenance_repair'):
                     self.assertIn('version=9.8.7', archive.read('module.prop').decode())
                     self.assertIn('webroot/index.html', archive.namelist())

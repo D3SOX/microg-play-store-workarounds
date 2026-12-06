@@ -1,11 +1,11 @@
 # Google Play Store system base
 
-Root module that makes the real Google Play Store the privileged `com.android.vending` system app. It does this systemlessly, before PackageManager scans packages. You build it with your own Play Store APK. This repository does not include Google's APK.
+Root module that makes the real Google Play Store the privileged `com.android.vending` system app. It does this systemlessly, before PackageManager scans packages. This repository does not include Google's APK. The release ZIP copies the Play Store you installed when you flash it. On a ROM with FakeStore, you build the module with your own APK instead.
 
 The module works on two kinds of ROM. It detects which one it is on when you flash it:
 
 - On a ROM that ships microG, such as LineageOS for microG, FakeStore is the system app for `com.android.vending`. FakeStore is microG Companion built into the ROM. The Play Store replaces it.
-- On a ROM where you install microG yourself, such as official LineageOS, there is no FakeStore. The Play Store is added as a new system app. If you also give the build your GmsCore APK, the module makes microG GmsCore a privileged app too, which Play Integrity needs. See [microG as a privileged app](#microg-as-a-privileged-app).
+- On a ROM where you install microG yourself, such as official LineageOS, there is no FakeStore. The Play Store is added as a new system app. The module also makes your installed microG GmsCore a privileged app, which Play Integrity needs. See [microG as a privileged app](#microg-as-a-privileged-app).
 
 The module does not produce `MEETS_DEVICE_INTEGRITY` by itself. That verdict comes from the attestation setup in the [main README](../../README.md#3-set-up-attestation). This module provides what that setup needs from the Play Store and GmsCore:
 
@@ -32,20 +32,20 @@ Play Integrity checks run in microG's DroidGuard process, which belongs to GmsCo
 
 Android puts a privileged `com.google.android.gms` in the `gmscore_app` domain instead. With GmsCore as a privileged app, the same device passed `MEETS_STRONG_INTEGRITY`, and the microG self-check also passed "interact across profiles".
 
-Pass your installed GmsCore APK as the second argument of `build-module.sh`. The module adds it with the same two-copy layout as the Play Store:
+When GmsCore is a normal app, the installer copies it when you flash the module. A module you build can also bundle the GmsCore APK, which you pass as the second argument of `build-module.sh`. The module adds GmsCore with the same two-copy layout as the Play Store:
 
 ```text
 /product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk    GmsCore, privileged system copy
 /data/app/.../com.google.android.gms                     GmsCore, your installed copy, which runs as its update
 ```
 
-Use the APK of the GmsCore version you have installed, so that the system copy and your installed copy have the same signing key and version. Your installed copy keeps updating normally. When you flash the module, Android relabels GmsCore's data for the new domain, and microG keeps its data.
+The system copy and your installed copy must have the same signing key, and the system copy must not be newer. When you build the module, use the APK of the GmsCore version you have installed. Your installed copy keeps updating normally. When you flash the module, Android relabels GmsCore's data for the new domain, and microG keeps its data.
 
-ROMs that ship microG, such as LineageOS for microG, already install GmsCore as a privileged app. If the ROM has a `GmsCore` folder in `/system/priv-app`, `/product/priv-app`, or `/system_ext/priv-app`, the installer skips the GmsCore APK.
+ROMs that ship microG, such as LineageOS for microG, already install GmsCore as a privileged app. If the ROM has a `GmsCore` folder in `/system/priv-app`, `/product/priv-app`, or `/system_ext/priv-app`, the installer skips GmsCore.
 
 ## Choose a Play Store APK
 
-Use an official Google-signed standalone APK, not an APK bundle, for your Android version. Before you build, check the signer with `apksigner` from Android SDK Build-Tools:
+Use an official Google-signed standalone APK, not an APK bundle, for your Android version. The installer refuses a Play Store with another signer, such as microG Companion, which has the same package name. To check an APK before you install it, use `apksigner` from Android SDK Build-Tools:
 
 ```bash
 apksigner verify --print-certs PlayStore.apk
@@ -87,13 +87,15 @@ These are the builds that were tested. A newer build should work as long as the 
 
 ## Build
 
+On a ROM without FakeStore, flash `playstore_base-v*.zip` from the [latest release](https://github.com/D3SOX/microg-play-store-workarounds/releases/latest) and skip this section. On a ROM with FakeStore, build the module with your APK, because Android does not install the Play Store over FakeStore before the module replaces it. You can also build it on a ROM without FakeStore, for example to flash it before you install the Play Store.
+
 The build needs `bash` and `zip`. Run it in `modules/playstore-base` of a clone, or in the `playstore_base_module_source` folder of the release asset:
 
 ```bash
 ./build-module.sh /path/to/PlayStore.apk [/path/to/GmsCore.apk]
 ```
 
-This writes `playstore_base.zip`. The ZIP contains Google's APK, so keep it for your own device and do not share it.
+This writes `playstore_base.zip`. The ZIP contains Google's APK, so keep it for your own device and do not share it. Without a GmsCore APK, the ZIP copies an installed GmsCore that is a normal app when you flash it, like the release ZIP.
 
 ### Build on Windows
 
@@ -111,7 +113,7 @@ The order differs between the two kinds of ROM. Do not open the Play Store until
 
 ### ROM with FakeStore
 
-1. Flash `playstore_base.zip` in your root manager and reboot. The installer should print that the ROM ships FakeStore.
+1. [Build](#build) the module, flash `playstore_base.zip` in your root manager, and reboot. The installer should print that the ROM ships FakeStore.
 2. If the old FakeStore update is still installed, remove it:
 
    ```bash
@@ -140,17 +142,18 @@ FakeStore and the Play Store have different signing keys. Depending on your ROM 
    ```
 
    Companion has the same package name as the Play Store but a different signing key, so the Play Store cannot replace it. Android also clears the installer of every app that named Companion as its installer, and those apps can no longer see the Play Store. Fix them with [`play-provenance-repair`](../play-provenance-repair/README.md) after the last step.
-2. Flash `playstore_base.zip` in your root manager and reboot. The installer should print that the ROM has no FakeStore, and that it adds GmsCore if you built the module with it.
-3. Install the same Play Store APK as an update and reboot:
+2. Install the Play Store APK as a normal app, but do not open it yet:
 
    ```bash
-   adb install -r PlayStore.apk
-   adb reboot
+   adb install PlayStore.apk
    ```
 
+3. Flash `playstore_base-v*.zip` from the [latest release](https://github.com/D3SOX/microg-play-store-workarounds/releases/latest) in your root manager and reboot. The installer should print that the ROM has no FakeStore, and that it copied the installed Play Store and GmsCore.
 4. Open the Play Store, sign in, and let it update itself.
 
-GmsCore needs no separate update step, because your installed GmsCore is already in `/data/app` and becomes the update of the module's copy.
+The installed Play Store and GmsCore are already in `/data/app`, so they become the updates of the module's copies without another install step.
+
+If you [built](#build) the module with the Play Store APK, you can flash it before you install the Play Store. Then install the same APK with `adb install -r PlayStore.apk` after the first reboot, and reboot again before you open the Play Store.
 
 ## Verify
 
@@ -177,7 +180,8 @@ The path should be in `/data/app`, and every permission should show `granted=tru
 
 ## What the module does
 
-- When you flash it, `customize.sh` checks for `/product/priv-app/FakeStore/FakeStore.apk`. If the ROM has no FakeStore, it moves the APK in the module to `system/product/priv-app/Phonesky/Phonesky.apk`. It also removes the GmsCore APK and its allowlist if the ROM already has GmsCore. If you later switch ROMs, flash the module again.
+- When you flash it, `customize.sh` takes the Play Store APK from the ZIP. If the ZIP has none, it copies the installed Play Store, which must be a single APK. It checks that Google's key signed the APK, by reading the SHA-256 of the signing certificate from the APK's v3 or v2 signature block with `apksig.awk`. Without a GmsCore APK in the ZIP, it copies an installed GmsCore from `/data/app`, or keeps the GmsCore copy of the installed module if GmsCore runs from that copy.
+- `customize.sh` then checks for `/product/priv-app/FakeStore/FakeStore.apk`. If the ROM has no FakeStore, it moves the APK in the module to `system/product/priv-app/Phonesky/Phonesky.apk`. It also removes the GmsCore APK and its allowlist if the ROM already has GmsCore. If you later switch ROMs, flash the module again.
 - On a ROM without FakeStore, the root manager adds the APK and the allowlist as new files at boot, and the module does nothing else before boot completes.
 - On a ROM with FakeStore, `post-fs-data.sh` bind-mounts the allowlist over `/product/etc/permissions/privapp-permissions-com.android.vending.xml`, then the APK over `/product/priv-app/FakeStore/FakeStore.apk`. If the allowlist mount fails, it skips the APK, so the device boots with FakeStore instead of looping.
 - Until one boot completes with the APK mounted, it also clears PackageManager's package cache, so Android does not reuse what it parsed from FakeStore. After a failed mount, it clears the cache again.
@@ -187,7 +191,7 @@ On a ROM with FakeStore, the module mounts its files itself, so it does not depe
 
 ## Privileged permission allowlist
 
-With `ro.control_privapp_permissions=enforce`, system_server crashes on every boot when a privileged app requests a privileged permission that no allowlist file grants. Android skips this check for a system app that has an update installed, but the Play Store has no update yet on the first boot after you flash the module.
+With `ro.control_privapp_permissions=enforce`, system_server crashes on every boot when a privileged app requests a privileged permission that no allowlist file grants. Android skips this check for a system app that has an update installed. When the release ZIP copies the installed Play Store, the update is already there. A module you build on a ROM with FakeStore boots once without the update.
 
 Official LineageOS 24 allowlists most of the Play Store's and Google Play services' privileged permissions in `/product/etc/permissions/privapp-permissions-google-p-lineage.xml`. The module adds the ones that file lacks:
 
@@ -208,9 +212,11 @@ Recover as described in the [main README](../../README.md#boot-loop-after-instal
 
 ## Updates
 
-The Play Store and microG update themselves in `/data/app` as usual. The system copies in the module stay at the version you built it with, and an older system copy does not stop an update from running.
+The Play Store and microG update themselves in `/data/app` as usual. The system copies in the module stay at the version they were copied or built from, and an older system copy does not stop an update from running.
 
-Android grants an updated system app only the privileged permissions that its system copy also requests. If a later Play Store or microG version requests a new privileged permission, it does not get it until you rebuild the module. When you rebuild, use APKs that are not newer than the installed versions. If the module added GmsCore, include the GmsCore APK again, because a build without it removes GmsCore's privileged copy. If the system copy is newer, Android removes the installed copy at the next boot, and you have to install the Play Store update again with `adb install -r`.
+Android grants an updated system app only the privileged permissions that its system copy also requests. If a later Play Store or microG version requests a new privileged permission, it does not get it until the module's copy is updated. Flash the release ZIP again, or install a module update when your root manager offers one. Both copy the installed versions again, also when you built the module the first time.
+
+If you rebuild the module with APKs, use APKs that are not newer than the installed versions. If the system copy is newer, Android removes the installed copy at the next boot, and you have to install the Play Store update again with `adb install -r`.
 
 ## Downloads stay pending
 
