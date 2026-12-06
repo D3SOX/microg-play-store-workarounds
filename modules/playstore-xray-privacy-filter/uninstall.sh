@@ -36,7 +36,14 @@ if [ -f "$DOWNLOAD_MARKER" ]; then
         until [ "$(getprop sys.boot_completed)" = "1" ]; do
             sleep 2
         done
-        pm enable --user 0 "$DOWNLOAD_COMPONENT" >/dev/null 2>&1 && rm -rf "$STATE"
+        # Empty means user 0, as written by versions before 1.7.
+        USERS=0
+        [ ! -s "$DOWNLOAD_MARKER" ] || USERS="$(cat "$DOWNLOAD_MARKER")"
+        OK=1
+        for U in $USERS; do
+            pm enable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1 || OK=0
+        done
+        [ "$OK" = 0 ] || rm -rf "$STATE"
     ) </dev/null >/dev/null 2>&1 &
 else
     rm -rf "$STATE"

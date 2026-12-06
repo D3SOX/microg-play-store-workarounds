@@ -31,7 +31,8 @@ class PrivacyFilterTests(unittest.TestCase):
                              ('/dev/playstore_xray_privacy_filter.xray.pid', self.root / 'xray.pid'),
                              ('/dev/playstore_xray_privacy_filter.paused', self.paused),
                              ('/dev/playstore_xray_privacy_filter.lock', self.root / 'lock'),
-                             ('/data/system/packages.list', self.root / 'packages.list')):
+                             ('/data/system/packages.list', self.root / 'packages.list'),
+                             ('/data/system/users', self.root / 'users')):
                 script = script.replace(old, str(new))
             (self.moddir / name).write_text(script)
         # Boot waits return at once. The watchdog's 30-second ticks are
@@ -147,7 +148,76 @@ esac''')
         rules = self.rules()
         self.assertIn(f'--uid-owner {UID} -j REJECT', rules)
         self.assertIn('--uid-owner 10200 -j REJECT', rules)
-        self.assertIn('UID=10200 from PackageManager', self.bootlog())
+        self.assertIn('UID=10200 of user 0 from PackageManager', self.bootlog())
+
+    def add_users(self, *ids):
+        users = self.root / 'users'
+        users.mkdir(exist_ok=True)
+        for name in ('userlist.xml', 'user.list', '0.xml.reservecopy'):
+            (users / name).touch()
+        for i in ids:
+            (users / f'{i}.xml').touch()
+
+    def test_blocks_the_play_store_of_every_user(self):
+        self.add_users(0, 10, 11)
+        self.run_script('service.sh')
+        rules = self.rules()
+        for uid in (UID, f'10{UID}', f'11{UID}'):
+            self.assertIn(f'iptables -w -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
+            self.assertIn(f'ip6tables -w -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
+            self.assertIn(f'-A playstore_xray -m owner --uid-owner {uid} -p tcp -j REDIRECT', rules)
+        self.assertEqual(rules.count('-j REJECT'), 6)
+        self.assertIn('UID=1010144 of user 10 from packages.list', self.bootlog())
+        pm = (self.root / 'pm.log').read_text()
+        for user in (0, 10, 11):
+            self.assertIn(f'disable --user {user} com.android.vending/', pm)
+        self.assertEqual((self.state / 'downloadservice_disabled_by_module').read_text(), '0\n10\n11\n')
+
+    def test_watchdog_blocks_users_created_after_boot(self):
+        self.add_users(0)
+        (self.root / 'watch_limit').write_text('2')
+        self.mock(self.bin / 'cmd', 'exit 0')
+
+        def add_user_on_first_tick():
+            (self.root / 'bashenv').write_text((self.root / 'bashenv').read_text().replace(
+                'echo tick', f'touch "{self.root / "users/12.xml"}"; echo tick'))
+        add_user_on_first_tick()
+        self.run_script('service.sh')
+        rules = self.rules()
+        self.assertEqual(rules.count(f'iptables -w -A playstore_xray -m owner --uid-owner 12{UID} -j REJECT'), 1)
+        log = self.bootlog()
+        self.assertLess(log.index('tick'), log.index(f'UID=12{UID} of user 12'))
+
+    def test_marked_users_get_download_service_back(self):
+        self.mark_download_service('0\n10\n')
+        (self.root / 'hooked').touch()
+        self.run_toggle()
+        self.assertEqual((self.root / 'pm.log').read_text().split('\n')[:2],
+                         [f'enable --user {u} com.android.vending/com.google.android.finsky.downloadservice.DownloadService'
+                          for u in (0, 10)])
+        (self.root / 'pm.log').unlink()
+        self.run_toggle()
+        self.assertEqual((self.root / 'pm.log').read_text().count('disable --user'), 2)
+        (self.root / 'pm.log').unlink()
+        self.run_script('uninstall.sh')
+        for _ in range(100):
+            if not self.state.exists():
+                break
+            time.sleep(0.05)
+        self.assertFalse(self.state.exists())
+        self.assertIn('enable --user 10 com.android.vending/', (self.root / 'pm.log').read_text())
+
+    def test_pause_rolls_back_when_one_user_fails(self):
+        self.mark_download_service('0\n10\n')
+        (self.root / 'hooked').touch()
+        self.mock(self.bin / 'pm', f'''echo "$*" >> "{self.root / 'pm.log'}"
+case "$*" in "enable --user 10 "*) exit 1 ;; esac''')
+        result = self.run_toggle()
+        self.assertIn('filter stays on', result.stdout)
+        self.assertFalse(self.paused.exists())
+        pm = (self.root / 'pm.log').read_text()
+        self.assertIn('disable --user 0 ', pm)
+        self.assertIn('disable --user 10 ', pm)
 
     def test_uninstall_keeps_marker_until_download_service_is_enabled(self):
         self.state.mkdir()
@@ -189,9 +259,9 @@ esac''')
         return subprocess.run(['sh', str(self.moddir / 'toggle.sh'), *args], env=self.env,
                               capture_output=True, text=True)
 
-    def mark_download_service(self):
+    def mark_download_service(self, users=''):
         self.state.mkdir(exist_ok=True)
-        (self.state / 'downloadservice_disabled_by_module').touch()
+        (self.state / 'downloadservice_disabled_by_module').write_text(users)
 
     def test_action_pauses_active_filter(self):
         (self.root / 'hooked').touch()
