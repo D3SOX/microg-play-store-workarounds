@@ -148,7 +148,7 @@ On APatch or KernelSU, install a Zygisk implementation that your integrity modul
 
 On Android 13+, `MEETS_DEVICE_INTEGRITY` needs three things:
 
-1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile in `custom.pif.prop`. The tested profile set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2026-12-16 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before.
+1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile in `custom.pif.prop`. The tested profile set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2026-12-16 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before. If the device-matched profile returns only `MEETS_BASIC_INTEGRITY`, see [Only `MEETS_BASIC_INTEGRITY`](#only-meets_basic_integrity).
 2. A keystore module. The reference device uses [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) [1.3.0-7742865](https://github.com/qwq233/OhMyKeymint/releases/tag/1.3.0-7742865). Follow its [configuration guide](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md), then check two settings:
    - `/data/misc/keystore/omk/injector.toml` must target `com.google.android.gms`, `com.google.android.gsf`, and `com.android.vending`.
    - `os_patchlevel`, `vendor_patchlevel`, and `boot_patchlevel` in `/data/misc/keystore/omk/config.toml` must match the patch level of your Play Integrity Fork profile (`2026-11-05` in the tested profile). Without the profile and matching patch levels, OhMyKeymint returned only `MEETS_BASIC_INTEGRITY`.
@@ -293,6 +293,13 @@ This is an attestation, root-hiding, or GmsCore problem, not a Play Store proble
 - only one keystore module is enabled.
 
 A valid, unrevoked keybox does not prove that Google accepts it, and a BASIC-only verdict does not prove the keybox is the problem. Before you replace the key, try other configurations with the same key. In November 2026, Tricky Store OSS with `Yurikey68` returned only BASIC. OhMyKeymint with the same keybox and a current Play Integrity Fork profile passed all three verdicts. Tricky Store OSS was not retested with that profile.
+
+The device fingerprint in `custom.pif.prop` can also be the culprit even when the Canary build is not yet expired. On 2026-12-13, the reference Pixel 8 Pro dropped to `MEETS_BASIC_INTEGRITY` with its own `husky_beta` (`DEVICE_INITIAL_SDK_INT=34`) profile from `canary-202611` (`ZP11.261016.008`), and also failed with `felix_beta` and `tangorpro_beta` (`33`), while Key Attestation and OhMyKeymint were working normally. Switching `custom.pif.prop` to the Pixel 6a (`bluejay_beta`, `DEVICE_INITIAL_SDK_INT=32`) profile from the same Canary build restored `MEETS_DEVICE_INTEGRITY` and `MEETS_STRONG_INTEGRITY` with the same keybox and patch level (`2026-11-05`). Check Play Integrity Fork's release notes for which device fingerprints currently pass.
+
+Two caveats with Play Integrity Fork's **Action** button (`autopif4.sh`):
+
+- `action.sh` passes `--match` unless `/data/adb/modules/playintegrityfix/skipmatchdevice` exists, so tapping Action overwrites a custom device profile back to your own device. It also runs `killpi.sh` to restart DroidGuard and the Play Store, which clears cached state and can expose a server-side fingerprint rejection right after you tap it.
+- `autopif4.sh` builds its device list from the newest Android preview page on `developer.android.com`. Once Android 18 dropped Pixel 6a (`bluejay`) from that list, `autopif4.sh` stopped picking `bluejay_beta` even without `--match`, even though `bluejay_beta` still had `canary-202611` builds in Android Flash Tool. If you need a device that `autopif4.sh` no longer lists, update `custom.pif.prop` manually using the current Canary build for that device instead of tapping Action, and keep OhMyKeymint's patch levels in sync.
 
 ### Boot loop after installing `playstore-base`
 
