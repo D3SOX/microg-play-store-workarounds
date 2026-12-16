@@ -31,7 +31,7 @@ DIGEST=$(gh release view "$VERSION" -R "$REPO" --json assets \
   -q ".assets[] | select(.name == \"$ASSET\") | .digest")
 [[ "$DIGEST" == "sha256:$SHA" ]] || fail "$ASSET does not match the digest GitHub lists for it"
 # customize.sh installs the xray executable from the archive's top level.
-unzip -Z1 "$WORK/$ASSET" | grep -qx xray || fail "$ASSET has no xray executable"
+grep -qx xray < <(unzip -Z1 "$WORK/$ASSET") || fail "$ASSET has no xray executable"
 
 sed -i "s/${OLD_VERSION//./\\.}/$VERSION/g; s/$OLD_SHA/$SHA/g" \
   "$MODDIR/customize.sh" "$MODDIR/README.md" "$MODDIR/XRAY-NOTICE.txt"

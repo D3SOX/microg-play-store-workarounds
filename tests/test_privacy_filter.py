@@ -412,5 +412,24 @@ esac''')
         self.assertFalse(self.paused.exists())
         self.assertIn('resumed', self.bootlog())
 
+    def test_watchdog_disables_download_service_for_user_created_after_boot(self):
+        users = self.root / 'users'
+        users.mkdir()
+        (users / '0.xml').write_text('')
+        (self.root / 'watch_limit').write_text('2')
+        (self.root / 'bashenv').write_text(f'''sleep() {{
+  [ "$1" -lt 30 ] && return 0
+  n=$(($(wc -l < "{self.root / 'watch'}" 2>/dev/null || echo 0) + 1))
+  echo "$1" >> "{self.root / 'watch'}"
+  [ "$n" -eq 1 ] && : > "{users / '10.xml'}"
+  [ "$n" -le 2 ]
+}}
+''')
+        self.run_script('service.sh')
+        pm = (self.root / 'pm.log').read_text()
+        self.assertIn('disable --user 0 com.android.vending/', pm)
+        self.assertIn('disable --user 10 com.android.vending/', pm)
+        self.assertEqual(set((self.state / 'downloadservice_disabled_by_module').read_text().splitlines()), {'0', '10'})
+
 if __name__ == '__main__':
     unittest.main()

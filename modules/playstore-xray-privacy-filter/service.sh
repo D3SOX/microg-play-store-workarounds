@@ -216,22 +216,30 @@ fi
 # are not direct-boot aware, so ask for both kinds (MATCH_DIRECT_BOOT_AWARE |
 # MATCH_DIRECT_BOOT_UNAWARE). Disabled components stay hidden, and so does the
 # service of a user without the Play Store.
-for U in $(user_ids); do
-    if ! ENABLED="$(cmd package query-services --brief --components --user "$U" \
-            --query-flags 786432 -n "$DOWNLOAD_COMPONENT" 2>/dev/null)"; then
-        log "WARNING could not query Play Store DownloadService of user $U"
-    elif echo "$ENABLED" | grep -Fq "$DOWNLOAD_COMPONENT"; then
-        if pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1; then
-            # shellcheck disable=SC2046 # one user ID per word
-            printf '%s\n' $(download_users | grep -vx "$U") "$U" > "$DOWNLOAD_MARKER"
-            log "disabled Play Store DownloadService of user $U"
+DOWNLOAD_CHECKED=" "
+disable_download_service() {
+    for U in $(user_ids); do
+        case "$DOWNLOAD_CHECKED" in *" $U "*) continue ;; esac
+        if ! ENABLED="$(cmd package query-services --brief --components --user "$U" \
+                --query-flags 786432 -n "$DOWNLOAD_COMPONENT" 2>/dev/null)"; then
+            log "WARNING could not query Play Store DownloadService of user $U"
+        elif echo "$ENABLED" | grep -Fq "$DOWNLOAD_COMPONENT"; then
+            if pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1; then
+                # shellcheck disable=SC2046 # one user ID per word
+                printf '%s\n' $(download_users | grep -vx "$U") "$U" > "$DOWNLOAD_MARKER"
+                log "disabled Play Store DownloadService of user $U"
+                DOWNLOAD_CHECKED="$DOWNLOAD_CHECKED$U "
+            else
+                log "WARNING could not disable Play Store DownloadService of user $U"
+            fi
         else
-            log "WARNING could not disable Play Store DownloadService of user $U"
+            log "Play Store DownloadService of user $U already disabled or not installed"
+            DOWNLOAD_CHECKED="$DOWNLOAD_CHECKED$U "
         fi
-    else
-        log "Play Store DownloadService of user $U already disabled or not installed"
-    fi
-done
+    done
+}
+
+disable_download_service
 
 # DownloadService is disabled, so the Play Store needs no device-idle
 # exemption. playstore_base skips adding it while this module is enabled; this
@@ -267,6 +275,7 @@ while sleep "$WATCH_SECONDS"; do
     # Block the Play Store of users created since boot, and follow a new app ID.
     ID="$(packages_list_app_id)"
     [ -z "$ID" ] || filter_app_id "$ID" packages.list
+    [ -f "$PAUSED" ] || disable_download_service
 
     WAITED=$((WAITED + WATCH_SECONDS))
     [ "$WAITED" -ge "$DELAY" ] || continue
