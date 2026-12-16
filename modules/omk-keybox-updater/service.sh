@@ -30,11 +30,11 @@ umask 077
 # Google does not lift revocations, so keep it when the download fails.
 refresh() {
     command -v curl > /dev/null && mkdir -p "$STATE" && chmod 700 "$STATE" || return 1
-    if fetch "$STATUS_URL" "$STATUS.tmp" && grep -q '"entries"' "$STATUS.tmp"; then
-        mv -f "$STATUS.tmp" "$STATUS"
+    if fetch "$STATUS_URL" "$STATUS.tmp.$$" && grep -q '"entries"' "$STATUS.tmp.$$"; then
+        mv -f "$STATUS.tmp.$$" "$STATUS"
         return
     fi
-    rm -f "$STATUS.tmp"
+    rm -f "$STATUS.tmp.$$"
     return 1
 }
 

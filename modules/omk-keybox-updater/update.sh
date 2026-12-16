@@ -163,8 +163,10 @@ if ! fetch "$STATUS_URL" "$WORK/status.json" || ! grep -q '"entries"' "$WORK/sta
     fail "Could not download the revocation list. Nothing changed."
 fi
 # service.sh checks the keybox against the same list, also for the description.
-if mkdir -p "$STATE" && chmod 700 "$STATE" && cp "$WORK/status.json" "$STATE/status.json.tmp"; then
-    mv -f "$STATE/status.json.tmp" "$STATE/status.json" && SHARED=1
+if mkdir -p "$STATE" && chmod 700 "$STATE" && cp "$WORK/status.json" "$STATE/status.json.tmp.$$"; then
+    mv -f "$STATE/status.json.tmp.$$" "$STATE/status.json" && SHARED=1
+else
+    rm -f "$STATE/status.json.tmp.$$"
 fi
 
 CURRENT_OK=0
