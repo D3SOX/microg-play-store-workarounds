@@ -54,37 +54,38 @@ class ReleaseTests(unittest.TestCase):
         result = self.release()
         self.assertEqual(result.returncode, 0, result.stderr)
         url = 'https://github.com/owner/repo/releases/download/v2026.12.1'
-        update = json.loads((self.root / 'dist/play_provenance_repair.json').read_text())
+        branch = 'https://raw.githubusercontent.com/D3SOX/microg-play-store-workarounds/update'
+        update = json.loads((self.root / 'dist/update/play_provenance_repair.json').read_text())
         self.assertEqual(update, {'version': '9.8.7', 'versionCode': 987,
                                   'zipUrl': f'{url}/play_provenance_repair-v9.8.7.zip',
-                                  'changelog': f'{url}/play_provenance_repair-changelog.md'})
-        xray = json.loads((self.root / 'dist/playstore_xray_privacy_filter.json').read_text())
+                                  'changelog': f'{branch}/play_provenance_repair-changelog.md'})
+        xray = json.loads((self.root / 'dist/update/playstore_xray_privacy_filter.json').read_text())
         self.assertTrue(xray['zipUrl'].endswith('-arm64.zip'))
-        self.assertTrue((self.root / 'dist/omk_keybox_updater.json').exists())
-        base = json.loads((self.root / 'dist/playstore_base.json').read_text())
+        self.assertTrue((self.root / 'dist/update/omk_keybox_updater.json').exists())
+        base = json.loads((self.root / 'dist/update/playstore_base.json').read_text())
         self.assertRegex(base['zipUrl'], r'/playstore_base-v[0-9.]+\.zip$')
         for module in ('play-provenance-repair', 'playstore-xray-privacy-filter', 'omk-keybox-updater',
                        'playstore-base/module-src'):
             prop = (ROOT / 'modules' / module / 'module.prop').read_text()
             update_json = next(line.split('=', 1)[1] for line in prop.splitlines() if line.startswith('updateJson='))
-            self.assertTrue(update_json.startswith(
-                'https://github.com/D3SOX/microg-play-store-workarounds/releases/latest/download/'), module)
+            self.assertTrue(update_json.startswith(f'{branch}/'), module)
 
     def test_changelog_lists_the_module_commits_since_the_last_release(self):
         result = self.release()
         self.assertEqual(result.returncode, 0, result.stderr)
         notes = 'https://github.com/owner/repo/releases/tag/v2026.12.1'
-        self.assertEqual((self.root / 'dist/play_provenance_repair-changelog.md').read_text(),
+        self.assertEqual((self.root / 'dist/update/play_provenance_repair-changelog.md').read_text(),
                          '## Play Install Provenance Repair 9.8.7\n\n'
                          '- feat(play-provenance-repair): repair faster (#20)\n\n'
                          f'[All changes in v2026.12.1]({notes})\n')
         # README changes are not in the changelog.
         self.assertIn('- No changes since v2026.12.0.\n',
-                      (self.root / 'dist/omk_keybox_updater-changelog.md').read_text())
+                      (self.root / 'dist/update/omk_keybox_updater-changelog.md').read_text())
 
     def test_rejects_inconsistent_metadata(self):
         for key, value in (('version', 'v1.2'), ('versionCode', 'x'), ('versionCode', '07'),
-                           ('updateJson', 'https://example.com/releases/latest/download/other.json')):
+                           ('updateJson', 'https://raw.githubusercontent.com/owner/repo/update/other.json'),
+                           ('updateJson', 'https://example.com/releases/latest/download/play_provenance_repair.json')):
             with self.subTest(key=key):
                 shutil.copy(ROOT / 'modules/play-provenance-repair/module.prop',
                             self.root / 'modules/play-provenance-repair/module.prop')

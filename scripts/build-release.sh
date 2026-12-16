@@ -20,9 +20,10 @@ cp -a "$ROOT/modules/playstore-base/." "$TMP/playstore_base_module_source/"
     -x "${EXCLUDE[@]/#/playstore_base_module_source/}"
 )
 
-# With RELEASE_TAG and GITHUB_REPOSITORY set, also write the update JSON that
-# each module's updateJson points at, for root managers to offer updates, and
-# the changelog that the JSON links. Build from a checkout of the tag.
+# With RELEASE_TAG and GITHUB_REPOSITORY set, also write to dist/update the
+# update JSON that each module's updateJson points at, for root managers to
+# offer updates, and the changelog that the JSON links. The release workflow
+# publishes them on the update branch. Build from a checkout of the tag.
 RELEASE_URL=""
 if [[ -n "${RELEASE_TAG:-}" ]]; then
   [[ "$RELEASE_TAG" =~ ^v[0-9.]+$ && "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
@@ -30,6 +31,7 @@ if [[ -n "${RELEASE_TAG:-}" ]]; then
     exit 1
   }
   RELEASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
+  mkdir "$DIST/update"
   PREVIOUS=$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
 fi
 
@@ -54,7 +56,7 @@ for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-up
   VERSION_CODE=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop")
   UPDATE_JSON=$(sed -n 's/^updateJson=//p' "$MODDIR/module.prop")
   [[ "$ID" =~ ^[a-zA-Z0-9_]+$ && "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ && "$VERSION_CODE" =~ ^[1-9][0-9]*$ &&
-    "$UPDATE_JSON" == */releases/latest/download/"$ID".json ]] || {
+    "$UPDATE_JSON" == https://raw.githubusercontent.com/*/*/update/"$ID".json ]] || {
     echo "Invalid module metadata: $MODULE" >&2
     exit 1
   }
@@ -66,9 +68,9 @@ for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-up
     zip -qr "$DIST/$ARCHIVE" . -x "${EXCLUDE[@]}"
   )
   if [[ -n "$RELEASE_URL" ]]; then
-    changelog "modules/$MODULE" > "$DIST/$ID-changelog.md"
+    changelog "modules/$MODULE" > "$DIST/update/$ID-changelog.md"
     printf '{\n  "version": "%s",\n  "versionCode": %s,\n  "zipUrl": "%s",\n  "changelog": "%s"\n}\n' \
-      "$VERSION" "$VERSION_CODE" "$RELEASE_URL/$ARCHIVE" "$RELEASE_URL/$ID-changelog.md" > "$DIST/$ID.json"
+      "$VERSION" "$VERSION_CODE" "$RELEASE_URL/$ARCHIVE" "${UPDATE_JSON%.json}-changelog.md" > "$DIST/update/$ID.json"
   fi
 done
 

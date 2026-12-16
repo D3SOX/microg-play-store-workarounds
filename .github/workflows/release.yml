@@ -65,9 +65,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
+        # Installs of v2026.12.16 and older poll the update JSON in the latest
+        # release, so attach it until those installs have updated to modules
+        # whose updateJson points at the update branch.
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+            gh release upload "$TAG" dist/*.zip dist/update/*.json --clobber
           else
-            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --generate-notes
+            gh release create "$TAG" dist/*.zip dist/update/*.json --verify-tag --title "$TAG" --generate-notes
           fi
+
+      # Root managers read each module's updateJson from the update branch.
+      # Publish only after the ZIPs it links are uploaded, and only for the
+      # latest release, so that a rebuild of an older tag offers no downgrade.
+      - name: Publish update JSON on the update branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          LATEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
+          if [ "$LATEST" != "$TAG" ]; then
+            echo "$TAG is not the latest release ($LATEST), so the update branch stays unchanged."
+            exit 0
+          fi
+          HEAD=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/update" -q .object.sha)
+          # Commit through the API, so that GitHub signs the commit.
+          for FILE in dist/update/*; do
+            jq -n --arg path "${FILE#dist/update/}" --arg contents "$(base64 -w0 "$FILE")" '{path: $path, contents: $contents}'
+          done | jq -s . > "$RUNNER_TEMP/additions.json"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg head "$HEAD" --arg title "chore: update to $TAG" \
+            --slurpfile additions "$RUNNER_TEMP/additions.json" '{
+              query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
+              variables: {input: {
+                branch: {repositoryNameWithOwner: $repo, branchName: "update"},
+                expectedHeadOid: $head,
+                message: {headline: $title},
+                fileChanges: {additions: $additions[0]}
+              }}
+            }' | gh api graphql --input - >/dev/null
