@@ -265,6 +265,12 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertEqual(posted[5], 'Play Integrity profile expired', posted)
         self.assertIn(f'expired on {expiry}.', posted[7])
 
+    def test_service_notifies_expired_on_profile_expiry_date(self):
+        expiry = self.profile(0)
+        posted = self.run_service(checks=1)
+        self.assertEqual(posted[5], 'Play Integrity profile expired', posted)
+        self.assertIn(f'expired on {expiry}.', posted[7])
+
     def test_service_warns_about_profile_without_ohmykeymint(self):
         self.profile(-1)
         (self.omk_module / 'disable').touch()

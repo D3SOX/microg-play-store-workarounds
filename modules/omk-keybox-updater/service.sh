@@ -53,7 +53,7 @@ problems() {
 
 # Prints "expiring <date>" or "expired <date>" when the Play Integrity Fork
 # profile is within PIF_WARN_DAYS of the estimated expiry that autopif4.sh
-# writes into it, or past it.
+# writes into it, or on or past that date.
 profile_problem() {
     expiry=$(sed -n 's/^# Estimated Expiry: \([0-9]\{4\}\)-\([0-9][0-9]\)-\([0-9][0-9]\)[[:space:]]*$/\1\2\3/p' \
         "$PIF_PROFILE" 2>/dev/null | tail -n 1)
@@ -63,7 +63,7 @@ profile_problem() {
     soon=$(awk -v now="$(date +%s)" -v days="$PIF_WARN_DAYS" 'BEGIN { printf "%d", now + days * 86400 }')
     soon=$(date -u -d "@$soon" +%Y%m%d)
     date=$(echo "$expiry" | sed 's/^\(....\)\(..\)/\1-\2-/')
-    if [ "$today" -gt "$expiry" ]; then
+    if [ "$today" -ge "$expiry" ]; then
         echo "expired $date"
     elif [ "$soon" -ge "$expiry" ]; then
         echo "expiring $date"
