@@ -237,12 +237,14 @@ if [ "$RESULT" = ok ]; then
         shift
     done
     say "- Done. The keybox is valid until $(when "$BEST_EXPIRES")."
+    sh "$MODDIR/service.sh" --status
     exit 0
 fi
 
 say "! OhMyKeymint rejected the new keybox."
 [ -n "$BACKUP" ] || fail "OhMyKeymint is using its bundled template keybox."
 if place "$BACKUP" && await_reload && [ "$RESULT" = ok ]; then
+    sh "$MODDIR/service.sh" --status
     fail "Restored the previous keybox."
 fi
 fail "Could not restore the previous keybox. Copy $BACKUP to $KEYBOX."
