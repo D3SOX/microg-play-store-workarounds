@@ -16,11 +16,13 @@ It needs OhMyKeymint installed and enabled, network access, and `curl`.
 
 ## Notifications
 
-After boot, the module checks the current keybox in the background and posts a notification when it has expired or Google has revoked it. The notification asks you to tap the Action button, and it comes from Android's Shell app. It appears once per problem, and again after each reboot while the problem lasts.
+After boot, the module checks the current keybox in the background and posts a notification two days before it expires, when it has expired, or when Google has revoked it. The notification asks you to tap the Action button, and it comes from Android's Shell app. It appears once per problem, and again after each reboot while the problem lasts.
 
 To check for revocation, the module downloads Google's revocation list after boot and then once a day, retrying when the download fails. It keeps the last list in `/data/adb/omk_keybox_updater/`. The background check never changes the keybox; you still update it yourself.
 
 If [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) is enabled, the module also reads the estimated expiry that `autopif4.sh` writes into `custom.pif.prop`. It posts a notification three days before that date and another one on or after that date. Tap Play Integrity Fork's Action button to generate a new profile, unless you pinned a different device fingerprint in `custom.pif.prop`, because the Action button overwrites it (see [Only `MEETS_BASIC_INTEGRITY`](../../README.md#only-meets_basic_integrity)). The date is an estimate, so the profile can stop working earlier or later. This check works without OhMyKeymint and changes nothing.
+
+When both OhMyKeymint and Play Integrity Fork are enabled and `custom.pif.prop` sets `ro.build.version.security_patch`, the module also notifies you if `boot_patchlevel`, `os_patchlevel`, or `vendor_patchlevel` in `/data/misc/keystore/omk/config.toml` does not match it.
 
 ## What it does
 

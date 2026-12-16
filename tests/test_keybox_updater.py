@@ -184,8 +184,20 @@ echo "$n" > "{self.root / 'sleeps'}"
         return log.read_text().splitlines() if log.exists() else []
 
     def days_later(self, days):
-        self.mock('date', f'''case "$*" in *%Y%m%d%H%M%S*) /usr/bin/date -u -d @{int(time.time()) + days * DAY} +%Y%m%d%H%M%S ;;
+        shifted = int(time.time()) + days * DAY
+        self.mock('date', f'''case "$*" in
+*%Y%m%d%H%M%S*) /usr/bin/date -u -d @{shifted} +%Y%m%d%H%M%S ;;
++%s) echo {shifted} ;;
 *) exec /usr/bin/date "$@" ;; esac''')
+
+    def test_service_warns_before_keybox_expires(self):
+        self.keybox.write_text(self.certs.keybox(1))
+        posted = self.run_service(checks=2)
+        self.assertEqual(posted[:5], ['notification', 'post', '-S', 'bigtext', '-t'])
+        self.assertEqual(posted[5:7], ['Keybox expires soon', 'omk_keybox_updater'])
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + DAY))
+        self.assertIn(f'expires on {expiry}', posted[7])
+        self.assertEqual(len(posted), 8, posted)
 
     def test_service_notifies_once_when_keybox_expired(self):
         self.keybox.write_text(self.certs.keybox(1))
@@ -293,6 +305,36 @@ echo "$n" > "{self.root / 'sleeps'}"
     def test_service_ignores_profile_while_play_integrity_fork_is_disabled(self):
         self.profile(-1)
         (self.pif_module / 'disable').touch()
+        self.assertEqual(self.run_service(checks=1), [])
+
+    def test_service_notifies_on_patch_level_mismatch(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
+        (self.pif_module / 'custom.pif.prop').write_text(
+            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        (self.omk / 'config.toml').write_text(
+            '[trust]\nboot_patchlevel = "2026-11-05"\nos_patchlevel = "2026-11-05"\n'
+            'security_patch = "auto"\nvendor_patchlevel = "2026-11-05"\n')
+        posted = self.run_service(checks=2)
+        self.assertEqual(posted[5:7], ['OhMyKeymint patch level mismatch', 'omk_keybox_updater_patch'], posted)
+        self.assertIn('2026-12-05', posted[7])
+        self.assertEqual(len(posted), 8, posted)
+
+    def test_service_stays_quiet_when_patch_levels_match_or_pif_commented(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
+        (self.pif_module / 'custom.pif.prop').write_text(
+            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        (self.omk / 'config.toml').write_text(
+            '[trust]\nboot_patchlevel = "2026-12-05"\nos_patchlevel = "auto"\n'
+            'security_patch = "2026-12-05"\nvendor_patchlevel = "2026-12-05"\n')
+        self.assertEqual(self.run_service(checks=1), [])
+
+        (self.pif_module / 'custom.pif.prop').write_text(
+            f'#ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        (self.omk / 'config.toml').write_text(
+            '[trust]\nboot_patchlevel = "2026-11-05"\nos_patchlevel = "2026-11-05"\n'
+            'vendor_patchlevel = "2026-11-05"\n')
         self.assertEqual(self.run_service(checks=1), [])
 
     def test_certinfo_reads_serial_dates_and_state(self):

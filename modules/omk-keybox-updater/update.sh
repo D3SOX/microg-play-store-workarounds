@@ -126,7 +126,7 @@ await_reload() {
         esac
         i=$((i + 1))
     done
-    RESULT=timeout
+    RESULT="timeout"
 }
 
 # Replaces keybox.xml in one rename, with the owner, mode, and SELinux label
