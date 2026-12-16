@@ -8,11 +8,14 @@ import tempfile
 import time
 import unittest
 
+from shells import command, path
+
 MODULE = Path(__file__).resolve().parents[1] / 'modules/omk-keybox-updater'
 YURIKEY = 'https://raw.githubusercontent.com/Yurii0307/yurikey/main/key'
 INTEGRITYBOX = 'https://github.com/MeowDump/Integrity-Box/releases/download/archive/Megatron'
 STATUS = 'https://android.googleapis.com/attestation/status'
 DAY = 86400
+DESCRIPTION = 'Installs the newest public keybox.'
 
 
 def openssl(*args, cwd):
@@ -98,12 +101,14 @@ class KeyboxUpdaterTests(unittest.TestCase):
 
         moddir = self.root / 'module'
         moddir.mkdir()
+        self.prop = moddir / 'module.prop'
+        self.prop.write_text(f'id=omk_keybox_updater\ndescription={DESCRIPTION}\n')
         for name in ('certinfo.awk', 'keybox.awk', 'common.sh'):
             (moddir / name).write_text((MODULE / name).read_text())
         script = (MODULE / 'update.sh').read_text()
         for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
                          ('/data/misc/keystore/omk', self.omk),
-                         ('/data/adb/omk_keybox_updater/backups', self.backups),
+                         ('/data/adb/omk_keybox_updater', self.root / 'state'),
                          ('WAIT_SECONDS=15', 'WAIT_SECONDS=3')):
             script = script.replace(old, str(new))
         script = __import__('re').sub(r'GOOGLE_ROOTS="[^"]*"', f'GOOGLE_ROOTS="{self.certs.root_sha256}"', script)
@@ -160,8 +165,8 @@ cp "$file" "$out"''')
         self.replies.write_text(''.join(lines[r] + '\n' for r in replies))
 
     def run_update(self):
-        env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', TMPDIR=str(self.root))
-        return subprocess.run(['sh', str(self.script)], env=env, capture_output=True, text=True)
+        env = dict(os.environ, PATH=path(self.bin), TMPDIR=str(self.root))
+        return subprocess.run(command(self.script), env=env, capture_output=True, text=True)
 
     def run_service(self, checks, keyboxes=()):
         """Runs service.sh until it has checked the keybox the given number of times.
@@ -170,7 +175,11 @@ cp "$file" "$out"''')
         """
         for n, xml in enumerate(keyboxes, 1):
             (self.root / f'keybox{n}.xml').write_text(xml)
-        self.mock('getprop', 'echo 1')
+        self.mock('getprop', f'''case "$1" in
+ ro.vendor.build.security_patch) echo "{getattr(self, 'vendor_patch', '')}" ;;
+ ro.build.version.security_patch) ;;
+ *) echo 1 ;;
+esac''')
         self.mock('sleep', f'''n=$(($(cat "{self.root / 'sleeps'}" 2>/dev/null || echo 0) + 1))
 echo "$n" > "{self.root / 'sleeps'}"
 [ "$n" -lt {checks} ] || kill -TERM "$PPID"
@@ -178,8 +187,8 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
 [ "$1" = 2000 ] && [ "$2" = -c ] && exec sh -c "$3"''')
         self.mock('cmd', f'printf "%s\\n" "$@" >> "{self.root / "cmd.log"}"')
-        env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}')
-        subprocess.run(['sh', str(self.service)], env=env, capture_output=True, text=True, timeout=60)
+        env = dict(os.environ, PATH=path(self.bin))
+        subprocess.run(command(self.service), env=env, capture_output=True, text=True, timeout=60)
         log = self.root / 'cmd.log'
         return log.read_text().splitlines() if log.exists() else []
 
@@ -336,6 +345,79 @@ echo "$n" > "{self.root / 'sleeps'}"
             '[trust]\nboot_patchlevel = "2026-11-05"\nos_patchlevel = "2026-11-05"\n'
             'vendor_patchlevel = "2026-11-05"\n')
         self.assertEqual(self.run_service(checks=1), [])
+
+    def description(self):
+        return self.prop.read_text().split('description=', 1)[1].rstrip('\n')
+
+    def test_description_shows_keybox_and_profile(self):
+        self.keybox.write_text(self.certs.keybox(30))
+        self.profile(20)
+        self.run_service(checks=1)
+        keybox = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 30 * DAY))
+        profile = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 20 * DAY))
+        self.assertEqual(self.description(),
+                         f'[✅ Keybox valid until {keybox}. Profile valid until about {profile}] {DESCRIPTION}')
+
+    def test_description_shows_the_worst_problem_first(self):
+        self.keybox.write_text(self.certs.keybox(30, '0xdead01'))
+        self.revoke('dead01')
+        self.profile(2)
+        self.run_service(checks=1)
+        profile = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 2 * DAY))
+        self.assertEqual(self.description(), f'[❌ Keybox revoked. Profile expires on {profile}] {DESCRIPTION}')
+
+    def test_description_without_ohmykeymint_or_keybox(self):
+        (self.omk_module / 'disable').touch()
+        self.run_service(checks=1)
+        self.assertEqual(self.description(), f'[⚠️ OhMyKeymint is disabled] {DESCRIPTION}')
+        (self.omk_module / 'disable').unlink()
+        (self.pif_module / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-11-05\n')
+        (self.omk / 'config.toml').write_text('boot_patchlevel = "2026-10-05"\n')
+        (self.root / 'sleeps').unlink()
+        self.run_service(checks=1)
+        self.assertEqual(self.description(),
+                         f'[⚠️ No readable keybox. Patch levels differ from the profile] {DESCRIPTION}')
+
+    def test_description_rejects_a_certificate_that_is_not_valid_yet(self):
+        self.keybox.write_text(self.certs.keybox(30))
+        self.days_later(-1)
+        self.run_service(checks=1)
+        self.assertEqual(self.description(),
+                         f'[❌ Keybox has a certificate that is not valid yet or cannot be read] {DESCRIPTION}')
+
+    def test_patch_levels_follow_ohmykeymint_auto_values(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
+        (self.pif_module / 'custom.pif.prop').write_text(
+            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        # The vendor level follows the device; boot_patchlevel comes from vbmeta.
+        (self.omk / 'config.toml').write_text(
+            'boot_patchlevel = "auto"\nos_patchlevel = "2026-12-05"\nvendor_patchlevel = "auto"\n')
+        self.vendor_patch = '2026-12-05'
+        self.assertEqual(self.run_service(checks=1), [])
+        (self.root / 'sleeps').unlink()
+        self.vendor_patch = '2026-10-05'
+        posted = self.run_service(checks=1)
+        self.assertEqual(posted[5], 'OhMyKeymint patch level mismatch', posted)
+
+    def test_update_shares_the_fresh_revocation_list(self):
+        self.keybox.write_text(self.certs.keybox(30, '0xdead01'))
+        state = self.root / 'state'
+        state.mkdir()
+        (state / 'status.json').write_text(json.dumps({'entries': {}}))
+        self.revoke('dead01')
+        self.run_update()
+        self.assertIn('dead01', (state / 'status.json').read_text())
+        self.assertEqual(self.description(), f'[❌ Keybox revoked] {DESCRIPTION}')
+
+    def test_update_refreshes_the_description(self):
+        self.keybox.write_text(self.certs.keybox(1))
+        self.serve(YURIKEY, base64.b64encode(self.certs.keybox(40, '0x3003').encode()))
+        self.omk_replies('ok')
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 40 * DAY))
+        self.assertEqual(self.description(), f'[✅ Keybox valid until {expiry}] {DESCRIPTION}')
 
     def test_certinfo_reads_serial_dates_and_state(self):
         _, leaf = self.certs.leaf(30, '0x00ff0001')

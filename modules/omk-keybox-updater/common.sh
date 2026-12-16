@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Shared by update.sh and service.sh.
+# Shared by update.sh and service.sh, which set MODDIR before they source it.
 # shellcheck disable=SC2034 # used by the scripts that source this file
 
 STATUS_URL="https://android.googleapis.com/attestation/status"
@@ -15,4 +15,25 @@ fetch() {
     fi
     rm -f "$2"
     return 1
+}
+
+# Puts $1 in brackets before the module description, which root managers show.
+# awk replaces the previous brackets: dash and BusyBox ash garble some UTF-8
+# bytes in ${var#pattern}.
+set_description() {
+    prop="$MODDIR/module.prop"
+    [ -f "$prop" ] || return 0
+    if ! awk -v status="$1" '/^description=/ {
+            d = substr($0, 13)
+            sub(/^\[[^]]*\] /, "", d)
+            $0 = "description=[" status "] " d
+        } { print }' "$prop" > "$prop.$$"; then
+        rm -f "$prop.$$"
+        return 1
+    fi
+    if cmp -s "$prop.$$" "$prop"; then
+        rm -f "$prop.$$"
+    else
+        chmod 0644 "$prop.$$" && mv -f "$prop.$$" "$prop"
+    fi
 }

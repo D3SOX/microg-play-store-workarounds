@@ -12,6 +12,7 @@ Start with a read-only survey over ADB:
 - whether `com.google.android.gms` and `com.android.vending` are normal apps, ROM system apps, or system apps added by `playstore-base` (the `codePath=` lines of `dumpsys package`), and which signing key `com.android.vending` has
 - which apps list `com.android.vending` as their installer (`pm list packages -3 -i`), because uninstalling microG Companion clears that field
 - any keystore module that is already installed
+- if `playstore-base` is installed, the output of `su -c 'sh /data/adb/modules/playstore_base/doctor.sh'`, which only reads
 
 Tell the user which of the README's [supported setups](README.md#supported-setups) the phone has: a ROM that ships microG, or microG installed as normal apps. Compare the result with the matching tested setup in the README. List the differences and tell the user which steps are already done.
 
@@ -27,6 +28,7 @@ Tell the user which of the README's [supported setups](README.md#supported-setup
 - Do not copy fingerprints, patch levels, or keyboxes from the README or from old guides. Generate them with the tools the README names, or ask the user.
 - Never print, copy off the phone, or send anywhere the private key in `keybox.xml`. Only the certificates may leave the device.
 - Where the device differs from the tested setup, follow the current upstream documentation of that project and tell the user what you changed.
+- After each step, run `doctor.sh` again once `playstore-base` is installed, and fix its `[FAIL]` lines in order.
 - If a verdict is wrong, use the README's Troubleshooting section and read logcat before you guess.
 
 ## Report

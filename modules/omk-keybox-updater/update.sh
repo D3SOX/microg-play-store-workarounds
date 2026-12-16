@@ -10,7 +10,8 @@ OMK_MODULE="/data/adb/modules/oh_my_keymint"
 OMK_DIR="/data/misc/keystore/omk"
 KEYBOX="$OMK_DIR/keybox.xml"
 OMK_LOG="$OMK_DIR/logs/keymint.log"
-BACKUPS="/data/adb/omk_keybox_updater/backups"
+STATE="/data/adb/omk_keybox_updater"
+BACKUPS="$STATE/backups"
 KEEP_BACKUPS=5
 WAIT_SECONDS=15
 
@@ -149,7 +150,10 @@ place() {
 command -v curl > /dev/null || fail "curl is missing."
 
 WORK=$(mktemp -d "${TMPDIR:-/data/local/tmp}/omk-keybox.XXXXXX") || fail "Could not create a work directory."
-trap 'rm -rf "$WORK"' EXIT
+# Once the fresh revocation list is shared, update the module description on
+# every exit, also when nothing changed.
+SHARED=""
+trap 'rm -rf "$WORK"; [ -z "$SHARED" ] || sh "$MODDIR/service.sh" --status' EXIT
 trap 'exit 1' INT TERM
 NOW=$(date -u +%Y%m%d%H%M%S)
 [ "${#NOW}" -eq 14 ] || fail "Could not read the current time."
@@ -157,6 +161,12 @@ NOW=$(date -u +%Y%m%d%H%M%S)
 say "- Downloading Google's revocation list"
 if ! fetch "$STATUS_URL" "$WORK/status.json" || ! grep -q '"entries"' "$WORK/status.json"; then
     fail "Could not download the revocation list. Nothing changed."
+fi
+# service.sh checks the keybox against the same list, also for the description.
+if mkdir -p "$STATE" && chmod 700 "$STATE" && cp "$WORK/status.json" "$STATE/status.json.tmp.$$"; then
+    mv -f "$STATE/status.json.tmp.$$" "$STATE/status.json" && SHARED=1
+else
+    rm -f "$STATE/status.json.tmp.$$"
 fi
 
 CURRENT_OK=0
@@ -208,7 +218,7 @@ case "$CONTEXT" in u:object_r:*) ;; *) CONTEXT=u:object_r:keystore_data_file:s0 
 
 BACKUP=""
 if [ -f "$KEYBOX" ]; then
-    if ! mkdir -p "$BACKUPS" || ! chmod 700 "${BACKUPS%/*}" "$BACKUPS"; then
+    if ! mkdir -p "$BACKUPS" || ! chmod 700 "$STATE" "$BACKUPS"; then
         fail "Could not create $BACKUPS. Nothing changed."
     fi
     BACKUP="$BACKUPS/keybox-$(date -u +%Y%m%d-%H%M%S)-$$.xml"

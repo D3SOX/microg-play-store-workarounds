@@ -91,7 +91,7 @@ rm -rf "$WORK"
 
 chmod 0755 "$MODPATH/bin/xray"
 chmod 0755 "$MODPATH/service.sh" "$MODPATH/uninstall.sh" "$MODPATH/action.sh" "$MODPATH/toggle.sh"
-chmod 0644 "$MODPATH/config.json" "$MODPATH/module.prop"
+chmod 0644 "$MODPATH/common.sh" "$MODPATH/config.json" "$MODPATH/module.prop"
 
 say "- Xray binary:"
 "$MODPATH/bin/xray" version 2>/dev/null | head -n 2 | while IFS= read -r line; do say "  $line"; done

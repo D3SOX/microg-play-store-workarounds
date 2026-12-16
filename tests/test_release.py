@@ -17,6 +17,11 @@ def set_prop(root, module, key, value):
                               for line in lines) + '\n')
 
 
+def git(root, *args):
+    subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+                    '-c', 'tag.gpgsign=false', *args], cwd=root, check=True, capture_output=True)
+
+
 def build(root, **env):
     return subprocess.run(['bash', str(root / 'scripts/build-release.sh')],
                           capture_output=True, text=True, env=dict(os.environ, **env))
@@ -30,16 +35,29 @@ class ReleaseTests(unittest.TestCase):
         shutil.copytree(ROOT / 'modules', self.root / 'modules')
         shutil.copytree(ROOT / 'scripts', self.root / 'scripts')
 
-    def test_writes_update_json_for_each_prebuilt_module(self):
+    def release(self):
+        """Tags the copy as v2026.12.0, changes play-provenance-repair, and tags v2026.12.1."""
+        git(self.root, 'init', '-q')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-qm', 'feat: first release')
+        git(self.root, 'tag', 'v2026.12.0')
         set_prop(self.root, 'play-provenance-repair', 'version', '9.8.7')
         set_prop(self.root, 'play-provenance-repair', 'versionCode', '987')
-        result = build(self.root, RELEASE_TAG='v2026.12.1', GITHUB_REPOSITORY='owner/repo')
+        git(self.root, 'commit', '-qam', 'feat(play-provenance-repair): repair faster (#20)')
+        readme = self.root / 'modules/omk-keybox-updater/README.md'
+        readme.write_text(readme.read_text() + '\nMore docs.\n')
+        git(self.root, 'commit', '-qam', 'docs: explain the keybox updater')
+        git(self.root, 'tag', 'v2026.12.1')
+        return build(self.root, RELEASE_TAG='v2026.12.1', GITHUB_REPOSITORY='owner/repo')
+
+    def test_writes_update_json_for_each_prebuilt_module(self):
+        result = self.release()
         self.assertEqual(result.returncode, 0, result.stderr)
         url = 'https://github.com/owner/repo/releases/download/v2026.12.1'
         update = json.loads((self.root / 'dist/play_provenance_repair.json').read_text())
         self.assertEqual(update, {'version': '9.8.7', 'versionCode': 987,
                                   'zipUrl': f'{url}/play_provenance_repair-v9.8.7.zip',
-                                  'changelog': f'{url}/changelog.md'})
+                                  'changelog': f'{url}/play_provenance_repair-changelog.md'})
         xray = json.loads((self.root / 'dist/playstore_xray_privacy_filter.json').read_text())
         self.assertTrue(xray['zipUrl'].endswith('-arm64.zip'))
         self.assertTrue((self.root / 'dist/omk_keybox_updater.json').exists())
@@ -51,6 +69,18 @@ class ReleaseTests(unittest.TestCase):
             update_json = next(line.split('=', 1)[1] for line in prop.splitlines() if line.startswith('updateJson='))
             self.assertTrue(update_json.startswith(
                 'https://github.com/D3SOX/microg-play-store-workarounds/releases/latest/download/'), module)
+
+    def test_changelog_lists_the_module_commits_since_the_last_release(self):
+        result = self.release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        notes = 'https://github.com/owner/repo/releases/tag/v2026.12.1'
+        self.assertEqual((self.root / 'dist/play_provenance_repair-changelog.md').read_text(),
+                         '## Play Install Provenance Repair 9.8.7\n\n'
+                         '- feat(play-provenance-repair): repair faster (#20)\n\n'
+                         f'[All changes in v2026.12.1]({notes})\n')
+        # README changes are not in the changelog.
+        self.assertIn('- No changes since v2026.12.0.\n',
+                      (self.root / 'dist/omk_keybox_updater-changelog.md').read_text())
 
     def test_rejects_inconsistent_metadata(self):
         for key, value in (('version', 'v1.2'), ('versionCode', 'x'), ('versionCode', '07'),

@@ -157,6 +157,16 @@ If you [built](#build) the module with the Play Store APK, you can flash it befo
 
 ## Verify
 
+Tap the module's **Action** button, or run `su -c 'sh /data/adb/modules/playstore_base/doctor.sh'`. It changes nothing and prints `[ OK ]`, `[WARN]`, or `[FAIL]` for each check, with a hint for each problem:
+
+- The Play Store is Google's, has a privileged system copy and an installed update, and has its privileged permissions.
+- GmsCore is signed by microG, is a privileged app, and does not run in the `untrusted_app` SELinux domain. microG does not block hardware attestation.
+- A Zygisk implementation and Play Integrity Fork are enabled, and Play Integrity Fork has a profile that has not passed its estimated expiry.
+- Exactly one keystore module is enabled. For OhMyKeymint, `injector.toml` lists the Play Store, GmsCore, and Google Services Framework, and the patch levels in `config.toml` match the profile.
+- The status that `omk-keybox-updater` and the privacy filter show in their descriptions.
+
+It exits with status 1 when a check fails. A clean result does not prove that Google accepts the keybox or the device profile.
+
 The module logs each boot to `/data/adb/playstore_base-postfs.log`. On a ROM with FakeStore, it should show two `mount rc=0` lines, one for the allowlist and one for the APK, each followed by two matching SHA-256 hashes. On a ROM without FakeStore, the root manager mounts the files, and the log only says so. Check that they are there:
 
 ```bash
@@ -186,6 +196,7 @@ The path should be in `/data/app`, and every permission should show `granted=tru
 - On a ROM with FakeStore, `post-fs-data.sh` bind-mounts the allowlist over `/product/etc/permissions/privapp-permissions-com.android.vending.xml`, then the APK over `/product/priv-app/FakeStore/FakeStore.apk`. If the allowlist mount fails, it skips the APK, so the device boots with FakeStore instead of looping.
 - Until one boot completes with the APK mounted, it also clears PackageManager's package cache, so Android does not reuse what it parsed from FakeStore. After a failed mount, it clears the cache again.
 - `service.sh` adds the Play Store to the device-idle whitelist once boot completes. It skips this while the privacy filter is enabled. See [Downloads stay pending](#downloads-stay-pending).
+- `action.sh` runs `doctor.sh`, which only reads. See [Verify](#verify).
 
 On a ROM with FakeStore, the module mounts its files itself, so it does not depend on the root manager's own module mounting. On LineageOS for microG, Hybrid Mount also mounted the same files from the module's `system/` folder, with the same result. Paths that do not exist on the ROM cannot be bind-mounted, so on a ROM without FakeStore the module needs the root manager or its metamodule to mount `system/`.
 

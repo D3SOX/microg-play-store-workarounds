@@ -20,7 +20,7 @@ At the start of `service.sh`, before Xray starts and before the Play Store can r
 - DNS (UDP port 53) goes to the local Xray DNS listener on `127.0.0.1:10853`.
 - Everything else is rejected, including QUIC and other UDP, ICMP, and all IPv6.
 
-Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. Every 30 seconds, it adds rules for users created since boot. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
+Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. Every 30 seconds, it adds rules for users created since boot. It also checks that `OUTPUT` still jumps to its chains, unless the filter is paused. If something else removed a jump or a chain, for example by rebuilding `OUTPUT`, the module adds it back, with all its rules, and logs a warning. Without the jumps, the Play Store would have unfiltered network access until the next reboot. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
 
 Xray lets TLS connections through to these hosts and drops all other Play Store TCP traffic:
 
@@ -68,6 +68,21 @@ Tap the module's Action button to pause the filter for 10 minutes. The module re
 Tap the Action button again when the installation finishes. Otherwise the filter turns back on after 10 minutes, or at the next reboot if that comes first. If a firewall command fails at that point, the module logs `could not turn the filter back on` and tries again every 30 seconds. Downloads that are still running then stop. The boot log records each pause and resume. The Action button's output says whether it paused or resumed the filter, so tapping it while the filter is paused turns it back on. If the module cannot enable `DownloadService`, it does not pause.
 
 While the filter is paused, the Play Store can update every app it is allowed to replace. Android normally refuses an update signed with a different key, so the Play Store cannot replace microG's GmsCore with Google Play Services. A signature-bypass module, such as CorePatch with "Disable signature comparison" turned on, removes that check. Turn that option off before you pause the filter, or block updates for microG with a module such as [zygisk-detach](https://github.com/j-hc/zygisk-detach).
+
+## Status
+
+The module shows its state in brackets at the start of its description in the root manager. It updates the description at boot, every 30 seconds, and when you pause or resume the filter:
+
+| Status | Meaning |
+|---|---|
+| `✅ Filtering` | The rules are in place and Xray runs. |
+| `⏸️ Paused until 14:20` | You paused the filter from the Action button. |
+| `⚠️ Some firewall rules are missing, see boot.log` | A firewall command failed. The module tries again every 30 seconds. |
+| `❌ Xray is not running, so the Play Store has no network` | The module restarts Xray. See [Troubleshooting](#troubleshooting). |
+| `❌ Off: firewall rules are missing, see boot.log` | `OUTPUT` does not jump to the module's chains, and the module could not add the jumps back. |
+| `❌ Off: the Play Store was not found, see boot.log` | The module found no Play Store UID and installed no rules. |
+
+While the module is disabled, the description keeps its last status.
 
 ## Verify
 
@@ -118,6 +133,8 @@ These boot log messages point to a problem:
 | `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store. |
 | `could not query Play Store DownloadService of user ...` | The module could not tell whether `DownloadService` is enabled for that user and left it unchanged. |
 | `could not turn the filter back on` | A pause ended, but a firewall command failed, so filtering may be incomplete. The module tries again every 30 seconds. Reboot to restore it. |
+| `... OUTPUT lost its jump to playstore_xray; restored it` | Something else removed the module's jump from `OUTPUT`, and the module added it back. If this repeats, another module or app rebuilds the firewall. |
+| `could not restore the jump to playstore_xray in ...` | The module could not add its jump back, so the Play Store may reach the network unfiltered. Reboot. |
 
 Versions before 1.5 checked `DownloadService` before user 0 was unlocked. Android hid the service from that check, so the module logged `Play Store DownloadService already disabled` and left it enabled. The first boot with 1.5 disables it.
 
