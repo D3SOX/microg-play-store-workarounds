@@ -38,7 +38,7 @@ GmsCore has to be a privileged app because Play Integrity runs in microG's Droid
 Both setups ran on the same Pixel 8 Pro. It runs these components:
 
 - [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next) 3.4.2 in LKM mode
-- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [BRENE](https://github.com/rrr333nnn333/BRENE) module v0.0.78
+- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [BRENE](https://github.com/rrr333nnn333/BRENE) module v0.0.78, with the settings in [step 2](#2-install-zygisk-and-root-hiding)
 - [Hybrid Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount) 6.2.6 as the metamodule
 - [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) 2.4
 - [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) v19 with a Pixel 6a Canary profile, because the Pixel 8 Pro's own profile stopped passing (see [step 3](#3-set-up-attestation))
@@ -145,6 +145,14 @@ Then open microG Settings, go to **Device Attestation > Advanced**, and turn off
 ### 2. Install Zygisk and root hiding
 
 On APatch or KernelSU, install a Zygisk implementation that your integrity module supports. The reference device uses [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) on [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next), with [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) and [BRENE](https://github.com/rrr333nnn333/BRENE) to hide root. Follow your Zygisk implementation's instructions for your root manager, and turn on the manager's unmount option for apps that should not see root.
+
+If you use BRENE, change these settings in its WebUI. BRENE applies them again at every boot.
+
+- **Kernel umount**: off. NeoZygisk sets KernelSU's `kernel_umount` feature itself and unmounts modules for apps with the unmount option. BRENE's default would turn the feature back on.
+- **Spoof OS security patch level property** and **Spoof vendor security patch level property**: off. They set the patch level properties to the current month. OhMyKeymint reads these properties for patch levels set to `auto`, so they would no longer match your Play Integrity Fork profile (see step 3).
+- **Developer options** and **USB debugging**: on, if you follow this guide over ADB. BRENE's default turns both off at every boot.
+
+The reference device also turns on **Spoof /proc/cmdline or /proc/bootconfig**, **Hide /system/addon.d**, and **Spoof /system/etc/hosts** (for a hosts module such as [bindhosts](https://github.com/bindhosts/bindhosts)). Every other setting is at its default.
 
 ### 3. Set up attestation
 
