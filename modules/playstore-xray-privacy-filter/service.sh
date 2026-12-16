@@ -1,24 +1,11 @@
 #!/system/bin/sh
 
 MODDIR=${0%/*}
-STATE="/data/adb/playstore_xray_privacy_filter"
-XRAY="$MODDIR/bin/xray"
+# shellcheck source-path=SCRIPTDIR source=common.sh
+. "$MODDIR/common.sh"
 CONFIG="$MODDIR/config.json"
-BOOTLOG="$STATE/boot.log"
-
-# /dev is tmpfs, so this PID file cannot survive a reboot and point at a
-# recycled PID. Keep compatibility cleanup for v1.0's persistent PID file.
-PIDFILE="/dev/playstore_xray_privacy_filter.xray.pid"
+# v1.0 kept the PID file here, where it survived reboots.
 OLD_PIDFILE="$STATE/xray.pid"
-
-# Per-table chains owned by this module, hooked at the top of OUTPUT.
-CHAIN="playstore_xray"
-
-DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
-# Lists the users whose DownloadService this module disabled, one per line.
-# Versions before 1.7 left it empty, which means user 0.
-DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
-PAUSED="/dev/playstore_xray_privacy_filter.paused"
 
 # How often to check that Xray still runs, and the longest wait after restarts.
 WATCH_SECONDS=30
@@ -27,10 +14,6 @@ WATCH_MAX_SECONDS=3600
 mkdir -p "$STATE"
 : > "$BOOTLOG"
 rm -f "$OLD_PIDFILE"
-
-log() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$BOOTLOG"
-}
 
 FAILED=0
 ipt() {
@@ -97,8 +80,11 @@ user_ids() {
 
 # Adds rules for the Play Store UID of every user. A user's UID is its user ID
 # times 100000 plus the app ID, so the Play Store of a user that does not have
-# it yet is blocked as soon as it is installed.
+# it yet is blocked as soon as it is installed. Sets INCOMPLETE to 1 while the
+# rules of a UID are incomplete.
+INCOMPLETE=0
 filter_app_id() {
+    INCOMPLETE=0
     for U in $(user_ids); do
         TARGET=$((U * 100000 + $1))
         case "$FILTERED" in *" $TARGET "*) continue ;; esac
@@ -112,6 +98,7 @@ filter_app_id() {
             log "blocking Play Store UID=$TARGET of user $U from $2"
         else
             log "ERROR rules for Play Store UID=$TARGET of user $U are incomplete; retrying"
+            INCOMPLETE=1
         fi
         [ "$WAS_FAILED" = 0 ] || FAILED=1
     done
@@ -121,11 +108,6 @@ packages_list_app_id() {
     sed -n 's/^com\.android\.vending \([0-9][0-9]*\) .*/\1/p' /data/system/packages.list 2>/dev/null | head -n1
 }
 
-download_users() {
-    [ -f "$DOWNLOAD_MARKER" ] || return 0
-    if [ -s "$DOWNLOAD_MARKER" ]; then cat "$DOWNLOAD_MARKER"; else echo 0; fi
-}
-
 package_manager_uid() {
     LINE="$(cmd package list packages -U 2>/dev/null | grep '^package:com.android.vending ' | head -n1)"
     UIDS="${LINE##*uid:}"
@@ -133,6 +115,46 @@ package_manager_uid() {
         ''|*[!0-9]*) ;;
         *) echo "${UIDS%%,*}" ;;
     esac
+}
+
+# Puts back the jumps to this module's chains that something else removed from
+# OUTPUT, and the chains themselves. Without the jumps, the Play Store would
+# have unfiltered network access until the next reboot. Hold the lock, so that
+# a pause cannot start between the check and the insert.
+REHOOK_ERRORS=" "
+rehook() {
+    [ ! -f "$PAUSED" ] || return 0
+    for SPEC in $TABLES; do
+        BIN=${SPEC%:*} TABLE=${SPEC#*:}
+        "$BIN" -w -t "$TABLE" -C OUTPUT -j "$CHAIN" 2>/dev/null && continue
+        if ! "$BIN" -w -t "$TABLE" -L "$CHAIN" -n >/dev/null 2>&1; then
+            # Add all rules again, as at boot.
+            "$BIN" -w -t "$TABLE" -N "$CHAIN" 2>/dev/null
+            FILTERED=" "
+        fi
+        if "$BIN" -w -t "$TABLE" -I OUTPUT 1 -j "$CHAIN" 2>/dev/null; then
+            log "WARNING $BIN $TABLE OUTPUT lost its jump to $CHAIN; restored it"
+            REHOOK_ERRORS="$(echo "$REHOOK_ERRORS" | sed "s/ $SPEC / /")"
+        else
+            # Log a failure once, not on every check.
+            case "$REHOOK_ERRORS" in *" $SPEC "*) continue ;; esac
+            log "ERROR could not restore the jump to $CHAIN in $BIN $TABLE OUTPUT; retrying"
+            REHOOK_ERRORS="$REHOOK_ERRORS$SPEC "
+        fi
+    done
+}
+
+# Names a problem for show_status: incomplete rules.
+problem() {
+    [ "$INCOMPLETE" = 0 ] || echo "Some firewall rules are missing, see boot.log"
+}
+
+# Takes the lock that toggle.sh holds for a pause or resume. Giving up without
+# it changes nothing.
+locked() {
+    {
+        flock 9 && "$@"
+    } 9>"$LOCK"
 }
 
 start_xray() {
@@ -199,6 +221,7 @@ fi
 
 if [ -z "$APP_ID" ]; then
     log "ERROR could not resolve com.android.vending UID; no firewall rules installed"
+    locked set_description "❌ Off: the Play Store was not found, see boot.log"
     exit 1
 fi
 
@@ -207,6 +230,7 @@ if [ "$FAILED" = "1" ]; then
 else
     log "rules installed"
 fi
+locked show_status "$(problem)"
 
 # The Play Store's DownloadService crashes on this setup when it attempts a
 # systemExempted foreground service without the required exemption. This
@@ -272,21 +296,23 @@ DELAY="$WATCH_SECONDS"
 WAITED=0
 while sleep "$WATCH_SECONDS"; do
     [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
+    locked rehook
     # Block the Play Store of users created since boot, and follow a new app ID.
     ID="$(packages_list_app_id)"
     [ -z "$ID" ] || filter_app_id "$ID" packages.list
     [ -f "$PAUSED" ] || disable_download_service
 
     WAITED=$((WAITED + WATCH_SECONDS))
-    [ "$WAITED" -ge "$DELAY" ] || continue
-    WAITED=0
-    PID="$(cat "$PIDFILE" 2>/dev/null)"
-    if [ -n "$PID" ] && [ "$(readlink "/proc/$PID/exe" 2>/dev/null)" = "$XRAY" ]; then
-        DELAY="$WATCH_SECONDS"
-        continue
+    if [ "$WAITED" -ge "$DELAY" ]; then
+        WAITED=0
+        if xray_running; then
+            DELAY="$WATCH_SECONDS"
+        else
+            log "xray pid=${PID:-none} is not running; restarting"
+            start_xray
+            DELAY=$((DELAY * 2))
+            [ "$DELAY" -le "$WATCH_MAX_SECONDS" ] || DELAY="$WATCH_MAX_SECONDS"
+        fi
     fi
-    log "xray pid=${PID:-none} is not running; restarting"
-    start_xray
-    DELAY=$((DELAY * 2))
-    [ "$DELAY" -le "$WATCH_MAX_SECONDS" ] || DELAY="$WATCH_MAX_SECONDS"
+    locked show_status "$(problem)"
 done

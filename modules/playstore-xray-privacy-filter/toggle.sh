@@ -4,34 +4,10 @@
 #   toggle.sh          pause, or resume if paused
 #   toggle.sh resume   resume if the pause has ended (service.sh checks this)
 
-STATE="/data/adb/playstore_xray_privacy_filter"
-BOOTLOG="$STATE/boot.log"
-CHAIN="playstore_xray"
-DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
-DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
-
-# /dev is tmpfs, so a reboot always ends the pause. Holds the resume time in
-# seconds since boot, which clock changes cannot move.
-PAUSED="/dev/playstore_xray_privacy_filter.paused"
-LOCK="/dev/playstore_xray_privacy_filter.lock"
+MODDIR=${0%/*}
+# shellcheck source-path=SCRIPTDIR source=common.sh
+. "$MODDIR/common.sh"
 PAUSE_SECONDS=600
-
-TABLES="iptables:filter ip6tables:filter iptables:nat"
-
-uptime_seconds() {
-    UPTIME="$(cat /proc/uptime)"
-    echo "${UPTIME%%.*}"
-}
-
-# Users whose DownloadService service.sh disabled. Empty means user 0.
-download_users() {
-    [ -f "$DOWNLOAD_MARKER" ] || return 0
-    if [ -s "$DOWNLOAD_MARKER" ]; then cat "$DOWNLOAD_MARKER"; else echo 0; fi
-}
-
-log() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$BOOTLOG"
-}
 
 pause() {
     if ! iptables -w -C OUTPUT -j "$CHAIN" 2>/dev/null; then
@@ -59,6 +35,7 @@ pause() {
     done
     dumpsys deviceidle whitelist +com.android.vending >/dev/null 2>&1
     log "paused for $PAUSE_SECONDS seconds"
+    show_status ""
 
     AT="$(date -d "@$(($(date +%s) + PAUSE_SECONDS))" '+%H:%M' 2>/dev/null)"
     echo "Privacy filter paused${AT:+ until $AT}."
@@ -88,6 +65,7 @@ resume() {
     done
     dumpsys deviceidle whitelist -com.android.vending >/dev/null 2>&1
     log "resumed"
+    show_status ""
     echo "Privacy filter is on again."
 }
 
