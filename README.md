@@ -9,12 +9,12 @@ A tested setup for passing Play Integrity on Android 13+ with microG as the Play
 
 | Module | What it does | Needed? |
 |---|---|---|
-| [`playstore-base`](modules/playstore-base/README.md) | Makes the real Google Play Store the privileged system app, in place of microG's FakeStore if the ROM has it. Optionally makes a user-installed microG GmsCore a privileged app too. | Yes |
+| [`playstore-base`](modules/playstore-base/README.md) | Makes the real Google Play Store the privileged system app, in place of microG's FakeStore if the ROM has it. Optionally makes a user-installed microG GmsCore a privileged app too. Its Action button checks the whole setup. | Yes |
 | [`playstore-xray-privacy-filter`](modules/playstore-xray-privacy-filter/README.md) | Blocks the Play Store's downloads and most of its traffic, but keeps Play Integrity working. | Optional |
 | [`play-provenance-repair`](modules/play-provenance-repair/README.md) | Fixes owned apps that still say they were not installed from Google Play. | Optional |
 | [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint when you tap its Action button, and notifies you before or when the keybox or Play Integrity Fork profile expires, if the keybox is revoked, or if patch levels mismatch. | Optional |
 
-Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has all four modules as ready-to-flash ZIPs. Your root manager shows when a newer release is available and can install it. Google's Play Store APK is proprietary, so this repository does not include it. The `playstore-base` ZIP copies the Play Store you installed. On a ROM that ships FakeStore, you build `playstore-base` with your own APK instead.
+Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has all four modules as ready-to-flash ZIPs. Your root manager shows when a newer release is available, lists what changed in that module, and can install it. To check that a ZIP was built by this repository's release workflow from the tagged source, run `gh attestation verify ZIP -R D3SOX/microg-play-store-workarounds` with the [GitHub CLI](https://cli.github.com/). Google's Play Store APK is proprietary, so this repository does not include it. The `playstore-base` ZIP copies the Play Store you installed. On a ROM that ships FakeStore, you build `playstore-base` with your own APK instead.
 
 These modules handle the Play Store. The device verdicts come from the root, Zygisk, and attestation modules in steps 2 and 3.
 
