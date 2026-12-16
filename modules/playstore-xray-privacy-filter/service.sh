@@ -145,13 +145,17 @@ rehook() {
 }
 
 # Shows the status, with incomplete rules as a problem, which toggle.sh keeps.
-status() {
+# Under the lock, so that toggle.sh never reads a half-written problem.
+record_status() {
     if [ "$INCOMPLETE" = 0 ]; then
         rm -f "$PROBLEM"
     else
         echo "Some firewall rules are missing, see boot.log" > "$PROBLEM"
     fi
-    locked show_status
+    show_status
+}
+status() {
+    locked record_status
 }
 
 # Takes the lock that toggle.sh holds for a pause or resume. Giving up without
