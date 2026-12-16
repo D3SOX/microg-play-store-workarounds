@@ -38,20 +38,22 @@ GmsCore has to be a privileged app because Play Integrity runs in microG's Droid
 Both setups ran on the same Pixel 8 Pro. It runs these components:
 
 - [KernelSU Next](https://github.com/KernelSU-Next/KernelSU-Next) 3.4.2 in LKM mode
-- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [BRENE](https://github.com/rrr333nnn333/BRENE) module v0.0.77
+- [SUSFS](https://gitlab.com/simonpunk/susfs4ksu) with the [BRENE](https://github.com/rrr333nnn333/BRENE) module v0.0.78
 - [Hybrid Mount](https://github.com/Hybrid-Mount/meta-hybrid_mount) 6.2.6 as the metamodule
 - [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) 2.4
-- [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) v19 with a current Pixel 8 Pro profile
+- [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) v19 with a Pixel 6a Canary profile, because the Pixel 8 Pro's own profile stopped passing (see [step 3](#3-set-up-attestation))
 - [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) 1.3.0
-- Public keybox from [Integrity-Box](https://github.com/MeowDump/Integrity-Box)
+- A public keybox installed by [`omk-keybox-updater`](modules/omk-keybox-updater/README.md)
 - Google Play Store 54.1.11-34
 - [microG](https://github.com/microg/GmsCore) 0.3.18
 
-Other root managers, Zygisk implementations, and keystore modules may work. Use current releases and follow their upstream documentation rather than copying this list.
+The current module versions were tested on KernelSU Next. Earlier versions also worked on [APatch](https://github.com/bmax121/APatch), but the current ones were not tested there. The modules should work in other root managers too, such as Magisk, as long as the manager runs module scripts and Action buttons. Magisk has no built-in WebUI, so use `play-provenance-repair` from a root shell there.
+
+Other Zygisk implementations and keystore modules may work as well. Use current releases and follow their upstream documentation rather than copying this list.
 
 ### Official LineageOS
 
-Tested on 2026-12-01 with Android 17 (SDK 37), official LineageOS 24, and microG installed as normal apps. `playstore-base` 1.4 was built with the Play Store and GmsCore APKs. [CorePatch](https://github.com/LSPosed/CorePatch) was still installed in [Vector](https://github.com/JingMatrix/Vector), but nothing in this setup needs it. [Play Integrity API Checker](https://play.google.com/store/apps/details?id=gr.nikolasspyr.integritycheck) returned these verdicts with the privacy filter enabled:
+Tested on 2026-12-16 with Android 17 (SDK 37), official LineageOS 24 (nightly of 2026-12-11), and microG installed as normal apps, with `playstore-base` 1.6 and `playstore-xray-privacy-filter` 1.8. [CorePatch](https://github.com/LSPosed/CorePatch) was still installed in [Vector](https://github.com/JingMatrix/Vector), but nothing in this setup needs it. [Play Integrity API Checker](https://play.google.com/store/apps/details?id=gr.nikolasspyr.integritycheck) returned these verdicts with the privacy filter enabled:
 
 ```text
 deviceRecognitionVerdict  MEETS_BASIC_INTEGRITY, MEETS_DEVICE_INTEGRITY, MEETS_STRONG_INTEGRITY
@@ -148,10 +150,10 @@ On APatch or KernelSU, install a Zygisk implementation that your integrity modul
 
 On Android 13+, `MEETS_DEVICE_INTEGRITY` needs three things:
 
-1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile in `custom.pif.prop`. The tested profile set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2026-12-16 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before. If the device-matched profile returns only `MEETS_BASIC_INTEGRITY`, see [Only `MEETS_BASIC_INTEGRITY`](#only-meets_basic_integrity).
+1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile for your device in `custom.pif.prop`. The tested profile is for a Pixel 6a, not the reference Pixel 8 Pro, from the Canary build of 2026-12-15 (`ZP11.261120.006`, patch level `2026-12-05`). It set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2027-01-26 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before. If the device-matched profile returns only `MEETS_BASIC_INTEGRITY`, see [Only `MEETS_BASIC_INTEGRITY`](#only-meets_basic_integrity).
 2. A keystore module. The reference device uses [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) [1.3.0-7742865](https://github.com/qwq233/OhMyKeymint/releases/tag/1.3.0-7742865). Follow its [configuration guide](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md), then check two settings:
    - `/data/misc/keystore/omk/injector.toml` must target `com.google.android.gms`, `com.google.android.gsf`, and `com.android.vending`.
-   - `os_patchlevel`, `vendor_patchlevel`, and `boot_patchlevel` in `/data/misc/keystore/omk/config.toml` must match the patch level of your Play Integrity Fork profile (`2026-11-05` in the tested profile). Without the profile and matching patch levels, OhMyKeymint returned only `MEETS_BASIC_INTEGRITY`.
+   - `os_patchlevel`, `vendor_patchlevel`, and `boot_patchlevel` in `/data/misc/keystore/omk/config.toml` must match the patch level of your Play Integrity Fork profile (`2026-12-05` in the tested profile). Without the profile and matching patch levels, OhMyKeymint returned only `MEETS_BASIC_INTEGRITY`.
 
    Run only one keystore module at a time. Disable [Tricky Store OSS](https://github.com/beakthoven/TrickyStoreOSS) before you enable OhMyKeymint.
 3. A working keybox. See [Keybox](#keybox).
@@ -302,7 +304,7 @@ This is an attestation, root-hiding, or GmsCore problem, not a Play Store proble
 
 A valid, unrevoked keybox does not prove that Google accepts it, and a BASIC-only verdict does not prove the keybox is the problem. Before you replace the key, try other configurations with the same key. In November 2026, Tricky Store OSS with `Yurikey68` returned only BASIC. OhMyKeymint with the same keybox and a current Play Integrity Fork profile passed all three verdicts. Tricky Store OSS was not retested with that profile.
 
-The device fingerprint in `custom.pif.prop` can also be the culprit even when the Canary build is not yet expired. On 2026-12-13, the reference Pixel 8 Pro dropped to `MEETS_BASIC_INTEGRITY` with its own `husky_beta` (`DEVICE_INITIAL_SDK_INT=34`) profile from `canary-202611` (`ZP11.261016.008`), and also failed with `felix_beta` and `tangorpro_beta` (`33`), while Key Attestation and OhMyKeymint were working normally. Switching `custom.pif.prop` to the Pixel 6a (`bluejay_beta`, `DEVICE_INITIAL_SDK_INT=32`) profile from the same Canary build restored `MEETS_DEVICE_INTEGRITY` and `MEETS_STRONG_INTEGRITY` with the same keybox and patch level (`2026-11-05`). Check Play Integrity Fork's release notes for which device fingerprints currently pass.
+The device fingerprint in `custom.pif.prop` can also be the culprit even when the Canary build is not yet expired. On 2026-12-13, the reference Pixel 8 Pro dropped to `MEETS_BASIC_INTEGRITY` with its own `husky_beta` (`DEVICE_INITIAL_SDK_INT=34`) profile from `canary-202611` (`ZP11.261016.008`), and also failed with `felix_beta` and `tangorpro_beta` (`33`), while Key Attestation and OhMyKeymint were working normally. Switching `custom.pif.prop` to the Pixel 6a (`bluejay_beta`, `DEVICE_INITIAL_SDK_INT=32`) profile from the same Canary build restored `MEETS_DEVICE_INTEGRITY` and `MEETS_STRONG_INTEGRITY` with the same keybox and patch level (`2026-11-05`). On 2026-12-16, a Pixel 6a profile from the next Canary build (`ZP11.261120.006`, patch level `2026-12-05`) still passed all three device verdicts. Check Play Integrity Fork's release notes for which device fingerprints currently pass.
 
 Two caveats with Play Integrity Fork's **Action** button (`autopif4.sh`):
 

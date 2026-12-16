@@ -1,6 +1,6 @@
 # Play install provenance repair
 
-WebUI and CLI helper for APatch and KernelSU. It fixes apps you own that complain they were not installed from Google Play, for example after you installed them with Aurora, ADB, or a restore tool.
+Root module with a WebUI and a CLI. It fixes apps you own that complain they were not installed from Google Play, for example after you installed them with Aurora, ADB, or a restore tool.
 
 It also fixes apps that lost their installer when you uninstalled microG Companion during the [`playstore-base` setup](../../README.md#remove-microg-companion). After that uninstall, Android sets their installer to `null`, and they can no longer see the Play Store.
 
@@ -10,7 +10,7 @@ This problem is separate from Play Integrity. The Play Store can know that you o
 
 ## Use it
 
-Flash the ZIP in APatch or KernelSU. The module has no boot scripts, mounts nothing, and changes nothing until you confirm an action.
+Flash the ZIP in your root manager. The module has no boot scripts, mounts nothing, and changes nothing until you confirm an action. KernelSU and APatch open the WebUI from the module list. Magisk has no built-in WebUI, so use the shell commands below there.
 
 In the module's WebUI:
 

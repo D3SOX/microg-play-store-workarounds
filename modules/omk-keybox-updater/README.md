@@ -6,7 +6,7 @@ It never changes the keybox in the background. Each keybox change makes OhMyKeym
 
 ## Use it
 
-Flash the ZIP in APatch, KernelSU, or Magisk and reboot. When your Play Integrity verdict drops, or the keybox is about to expire, tap the module's **Action** button. You can also run it from a root shell:
+Flash the ZIP in your root manager and reboot. When your Play Integrity verdict drops, or the keybox is about to expire, tap the module's **Action** button. You can also run it from a root shell:
 
 ```sh
 su -c 'sh /data/adb/modules/omk_keybox_updater/update.sh'

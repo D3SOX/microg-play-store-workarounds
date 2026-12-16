@@ -59,7 +59,7 @@ The allowlist comes from observed traffic. Google may need other hosts in the fu
 
 ## Install
 
-Flash the ZIP in APatch, KernelSU, or a compatible module manager, then reboot. The installer needs network access. It downloads the pinned [Xray-core](#xray-core) release and checks its SHA-256. If the download or check fails, the installation stops and any installed version stays in place. Upgrades replace the installed Xray binary.
+Flash the ZIP in your root manager, then reboot. The installer needs network access. It downloads the pinned [Xray-core](#xray-core) release and checks its SHA-256. If the download or check fails, the installation stops and any installed version stays in place. Upgrades replace the installed Xray binary.
 
 ## Pause to install apps
 
