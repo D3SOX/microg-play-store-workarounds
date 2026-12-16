@@ -227,6 +227,14 @@ Open the Play Store and sign in.
 
 ### 5. Check the Play Store
 
+Tap the **Action** button of `playstore-base` in your root manager. It checks the Play Store, GmsCore, and the attestation setup from steps 1 to 3, changes nothing, and prints what to fix. You can also run it from a root shell:
+
+```sh
+su -c 'sh /data/adb/modules/playstore_base/doctor.sh'
+```
+
+To check the Play Store by hand:
+
 ```bash
 adb shell pm path com.android.vending
 adb shell "dumpsys package com.android.vending | grep -E 'INSTALL_PACKAGES:|GET_ACCOUNTS_PRIVILEGED:|WRITE_SECURE_SETTINGS:|MANAGE_USERS:|FOREGROUND_SERVICE_SYSTEM_EXEMPTED:|GET_ROLE_HOLDERS:'"
@@ -284,7 +292,7 @@ Check the keybox. A revoked keybox produced `UNEVALUATED` for every verdict on t
 
 ### Only `MEETS_BASIC_INTEGRITY`
 
-This is an attestation, root-hiding, or GmsCore problem, not a Play Store problem. Check that:
+This is an attestation, root-hiding, or GmsCore problem, not a Play Store problem. Tap the Action button of `playstore-base`, which checks most of the points below. Check that:
 
 - GmsCore runs as a privileged app, as described in [step 4](#4-install-playstore-base),
 - microG's **Block hardware attestation** option is off,

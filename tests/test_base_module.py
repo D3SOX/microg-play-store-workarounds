@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from shells import command, path
+
 SRC = Path(__file__).resolve().parents[1] / 'modules/playstore-base/module-src'
 SCRIPT = SRC / 'post-fs-data.sh'
 
@@ -39,7 +41,7 @@ class PostFsDataTests(unittest.TestCase):
         self.script.write_text(script)
         for name in ('resetprop', 'chcon', 'sha256sum', 'ls'):
             self.mock(name, 'exit 0')
-        self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}')
+        self.env = dict(os.environ, PATH=path(self.bin))
 
     def mock(self, name, body):
         path = self.bin / name
@@ -48,7 +50,7 @@ class PostFsDataTests(unittest.TestCase):
 
     def boot(self, mount_rc):
         self.mock('mount', f'echo "$4" >> {self.mounts}; exit {mount_rc}')
-        return subprocess.run(['sh', str(self.script)], env=self.env, capture_output=True, text=True)
+        return subprocess.run(command(self.script), env=self.env, capture_output=True, text=True)
 
     def test_initialized_mount_keeps_cache(self):
         self.state.touch()
@@ -124,6 +126,7 @@ class CustomizeTests(unittest.TestCase):
             script = script.replace(f'/{part}/priv-app/GmsCore', str(self.rom / f'{part}-GmsCore'))
         self.script = self.root / 'customize.sh'
         self.script.write_text(script)
+        shutil.copy(SRC / 'common.sh', self.modpath / 'common.sh')
 
     def install(self):
         cases = ''.join(f'  {pkg}) printf "package:%s\\n" {" ".join(map(str, paths))} ;;\n'
@@ -141,8 +144,9 @@ class CustomizeTests(unittest.TestCase):
                    'abort() { echo "$1"; exit 1; }\n'
                    f'MODPATH="{self.modpath}"\n'
                    f'. "{self.script}"\n')
-        return subprocess.run(['sh', '-c', wrapper], capture_output=True, text=True,
-                              env=dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}'))
+        (self.root / 'install.sh').write_text(wrapper)
+        return subprocess.run(command(self.root / 'install.sh'), capture_output=True, text=True,
+                              env=dict(os.environ, PATH=path(self.bin)))
 
     def install_app(self, pkg, *names, signer=None):
         paths = []
@@ -272,6 +276,153 @@ class CustomizeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('PrebuiltGmsCore', self.layout())
         self.assertIn('GmsCore is not installed as a single APK', result.stdout)
+
+
+PLAY_DUMP = f'''Packages:
+  Package [com.android.vending] (1):
+    codePath=/data/app/~~a==/com.android.vending-b==
+    versionName=54.1.11-34 [0] [PR] 1016840738
+    privateFlags=[ HAS_DOMAIN_URLS PRIVILEGED PRODUCT ]
+    Signatures: [{GOOGLE}]
+      android.permission.INSTALL_PACKAGES: granted=true
+      android.permission.GET_ROLE_HOLDERS: granted=true
+      android.permission.GET_ACCOUNTS_PRIVILEGED: granted=true
+      android.permission.WRITE_SECURE_SETTINGS: granted=true
+      android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED: granted=true
+      android.permission.MANAGE_USERS: granted=true
+Hidden system packages:
+  Package [com.android.vending] (2):
+    codePath=/product/priv-app/Phonesky
+'''
+GMS_DUMP = f'''Packages:
+  Package [com.google.android.gms] (1):
+    codePath=/data/app/~~c==/com.google.android.gms-d==
+    versionName=0.3.18.252432
+    privateFlags=[ HAS_DOMAIN_URLS PARTIALLY_DIRECT_BOOT_AWARE PRIVILEGED PRODUCT ]
+    Signatures: [{MICROG}]
+Hidden system packages:
+  Package [com.google.android.gms] (2):
+    codePath=/product/priv-app/PrebuiltGmsCore
+'''
+
+
+class DoctorTests(unittest.TestCase):
+    """doctor.sh on the tested setup, and with each problem it names."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        self.modules = self.root / 'modules'
+        self.omk = self.root / 'omk'
+        self.omk.mkdir()
+        self.prefs = self.root / 'prefs.xml'
+        moddir = self.modules / 'playstore_base'
+        moddir.mkdir(parents=True)
+        shutil.copy(SRC / 'common.sh', moddir / 'common.sh')
+        script = (SRC / 'doctor.sh').read_text()
+        for old, new in (('/data/adb/modules', self.modules), ('/data/misc/keystore/omk', self.omk),
+                         ('/data/data/com.google.android.gms/shared_prefs/com.google.android.gms_preferences.xml',
+                          self.prefs)):
+            script = script.replace(old, str(new))
+        self.script = moddir / 'doctor.sh'
+        self.script.write_text(script)
+        for name in ('zygisksu', 'playintegrityfix', 'oh_my_keymint'):
+            self.module(name)
+        (self.modules / 'playintegrityfix/custom.pif.prop').write_text(
+            'MODEL=Pixel 6a\nro.build.version.security_patch=2026-12-05\n# Estimated Expiry: 2999-01-26\n')
+        (self.omk / 'injector.toml').write_text(
+            'scoop = [\n  "com.google.android.gsf",\n  "com.google.android.gms",\n  "com.android.vending",\n]\n')
+        (self.omk / 'config.toml').write_text(
+            'boot_patchlevel = "2026-12-05"\nos_patchlevel = "auto"\nsecurity_patch = "2026-12-05"\n'
+            'vendor_patchlevel = "2026-12-05"\n')
+        (self.omk / 'keybox.xml').write_text('<AndroidAttestation/>')
+        self.prefs.write_text('<boolean name="droidguard_block_hw_attestation" value="false" />\n')
+        self.dumps = {'com.android.vending': PLAY_DUMP, 'com.google.android.gms': GMS_DUMP}
+        self.processes = 'u:r:gmscore_app:s0:c512,c768 u0_a230 4834 1183 0 0 S com.google.android.gms\n'
+        self.mock('id', 'echo 0')
+
+    def mock(self, name, body):
+        path = self.bin / name
+        path.write_text('#!/bin/sh\n' + body + '\n')
+        path.chmod(0o755)
+
+    def module(self, name, description=None):
+        (self.modules / name).mkdir(exist_ok=True)
+        if description:
+            (self.modules / name / 'module.prop').write_text(f'id={name}\ndescription={description}\n')
+
+    def run_doctor(self):
+        for pkg, dump in self.dumps.items():
+            (self.root / pkg).write_text(dump)
+        self.mock('dumpsys', f'cat "{self.root}/$2" 2>/dev/null')
+        (self.root / 'ps').write_text(self.processes)
+        self.mock('ps', f'cat "{self.root / "ps"}"')
+        return subprocess.run(command(self.script), capture_output=True, text=True,
+                              env=dict(os.environ, PATH=path(self.bin)))
+
+    def test_tested_setup_passes(self):
+        self.module('omk_keybox_updater', '[✅ Keybox valid until 2027-01-03] Installs keyboxes.')
+        self.module('playstore_xray_privacy_filter', '[✅ Filtering] Filters the Play Store.')
+        result = self.run_doctor()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('[FAIL]', result.stdout)
+        self.assertNotIn('[WARN]', result.stdout)
+        for line in ("[ OK ] Google's Play Store 54.1.11-34",
+                     '[ OK ] Privileged system copy in /product/priv-app/Phonesky',
+                     '[ OK ] Play Integrity Fork profile for Pixel 6a, valid until about 2999-01-26',
+                     "[ OK ] OhMyKeymint's patch levels match the profile (2026-12-05)",
+                     '[ OK ] Keybox updater: Keybox valid until 2027-01-03',
+                     '[ OK ] Filtering',
+                     'Problems: 0. Warnings: 0.'):
+            self.assertIn(line, result.stdout)
+
+    def test_names_each_problem(self):
+        self.dumps['com.android.vending'] = (PLAY_DUMP.replace(GOOGLE, MICROG)
+                                             .replace('    codePath=/product/priv-app/Phonesky\n', '')
+                                             .replace('MANAGE_USERS: granted=true', 'MANAGE_USERS: granted=false'))
+        self.dumps['com.google.android.gms'] = GMS_DUMP.replace(' PRIVILEGED', '')
+        self.processes = self.processes.replace('gmscore_app', 'untrusted_app')
+        self.prefs.write_text('<boolean name="droidguard_block_hw_attestation" value="true" />\n')
+        (self.modules / 'zygisksu/disable').touch()
+        (self.modules / 'playintegrityfix/custom.pif.prop').write_text(
+            'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: 2026-01-01\n')
+        self.module('tricky_store')
+        (self.omk / 'injector.toml').write_text('scoop = ["com.google.android.gms"]\n')
+        (self.omk / 'config.toml').write_text('boot_patchlevel = "2026-11-05"\nos_patchlevel = "2026-12-05"\n')
+        self.module('omk_keybox_updater', '[❌ Keybox revoked] Installs keyboxes.')
+        self.module('playstore_xray_privacy_filter', '[⚠️ Some firewall rules are missing, see boot.log] Filters.')
+        result = self.run_doctor()
+        self.assertEqual(result.returncode, 1)
+        out = result.stdout
+        for line in ('[FAIL] com.android.vending 54.1.11-34 is not signed by Google.',
+                     '[FAIL] The Play Store has no privileged system copy.',
+                     '[FAIL] Not granted: MANAGE_USERS',
+                     '[FAIL] GmsCore is a normal app',
+                     '[FAIL] GmsCore runs in the untrusted_app SELinux domain.',
+                     '[FAIL] microG blocks hardware attestation.',
+                     '[WARN] No Zygisk implementation found.',
+                     '[FAIL] The Play Integrity Fork profile expired on about 2026-01-01.',
+                     '[FAIL] Several keystore modules are enabled: oh_my_keymint tricky_store.',
+                     "[FAIL] OhMyKeymint's injector.toml does not list: com.google.android.gsf com.android.vending",
+                     "[FAIL] Set boot_patchlevel vendor_patchlevel in OhMyKeymint's config.toml to 2026-12-05",
+                     '[FAIL] Keybox updater: Keybox revoked',
+                     '[WARN] Some firewall rules are missing, see boot.log',
+                     'Problems: 11. Warnings: 2.'):
+            self.assertIn(line, out)
+
+    def test_missing_apps_and_modules(self):
+        self.dumps = {}
+        for name in ('playintegrityfix', 'oh_my_keymint'):
+            shutil.rmtree(self.modules / name)
+        result = self.run_doctor()
+        self.assertEqual(result.returncode, 1)
+        for line in ('[FAIL] The Play Store is not installed.', '[FAIL] GmsCore is not installed.',
+                     '[FAIL] Play Integrity Fork is not enabled.', '[FAIL] No keystore module is enabled'):
+            self.assertIn(line, result.stdout)
+        self.assertNotIn('Privacy filter', result.stdout)
 
 
 if __name__ == '__main__':

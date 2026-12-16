@@ -6,10 +6,8 @@ GMS_APK="$APPS/PrebuiltGmsCore/PrebuiltGmsCore.apk"
 GMS_PERMS="$MODPATH/system/product/etc/permissions/privapp-permissions-playstore-base-gmscore.xml"
 # The GmsCore copy of the installed module, if it has one.
 OLD_GMS_APK="/data/adb/modules/playstore_base/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
-# SHA-256 of the certificates that sign Google's Play Store and microG's
-# GmsCore.
-PLAY_SIGNER="7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053"
-MICROG_SIGNER="9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165"
+# shellcheck source-path=SCRIPTDIR source=common.sh
+. "$MODPATH/common.sh"
 
 export LC_ALL=C
 
@@ -20,16 +18,6 @@ installed_apk() {
     [ -n "$apk_paths" ] || return 1
     [ "$(echo "$apk_paths" | wc -l)" -eq 1 ] || return 2
     echo "$apk_paths"
-}
-
-# Prints the SHA-256 of the signing certificate that PackageManager verified
-# for the installed package, or nothing if it has more than one or none.
-# PackageManager prints it with the package's domain verification state, which
-# the Play Store and microG have because they handle web links.
-installed_signer() {
-    dumpsys package "$1" 2>/dev/null |
-        sed -n 's/^[[:space:]]*Signatures: \[\([0-9A-Fa-f:]*\)\][[:space:]]*$/\1/p' |
-        head -n 1 | tr -d : | tr A-F a-f
 }
 
 rm -f "$APPS/FakeStore/PUT_PLAYSTORE_APK_HERE.txt"
