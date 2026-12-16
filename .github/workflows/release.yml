@@ -24,10 +24,12 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     # One release at a time, so that an older run cannot pass the latest-release
-    # check and then overwrite the update branch after a newer run.
+    # check and then overwrite the update branch after a newer run. Queue every
+    # pending release instead of replacing it.
     concurrency:
       group: release
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       # For the build provenance attestations.
