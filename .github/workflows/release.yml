@@ -23,6 +23,11 @@ jobs:
   release:
     needs: checks
     runs-on: ubuntu-latest
+    # One release at a time, so that an older run cannot pass the latest-release
+    # check and then overwrite the update branch after a newer run.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
       # For the build provenance attestations.
