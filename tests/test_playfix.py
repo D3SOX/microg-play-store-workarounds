@@ -4,6 +4,13 @@ import subprocess
 import tempfile
 import unittest
 
+from shells import command, path
+
+
+def terminal(script, *args):
+    """A root terminal and the WebUI run playfix.sh in Android's shell."""
+    return command(script, *args, kind='terminal', host=('bash',))
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'modules/play-provenance-repair/playfix.sh'
 
@@ -13,11 +20,11 @@ class LargePackageDumpTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        # Android may resolve printf as an external command. Bash with the
+        # mksh has no printf builtin, so Android runs toybox's. Bash with the
         # builtin disabled reproduces its per-argument exec limit on Linux.
         (self.root / 'bashenv').write_text('enable -n printf\n')
         self.env = dict(os.environ, BASH_ENV=str(self.root / 'bashenv'),
-                        PATH=f'{self.root}:{os.environ["PATH"]}')
+                        PATH=path(self.root, kind='terminal'))
         self.mock('pm', 'echo package:/data/app/base.apk')
         self.mock('dumpsys', f'cat "{self.root / "dump"}"')
         self.mock('cmd', 'echo "package:com.android.vending uid:10144"')
@@ -40,7 +47,7 @@ class LargePackageDumpTests(unittest.TestCase):
         path.chmod(0o755)
 
     def run_tool(self, action, *args):
-        return subprocess.run(['bash', str(SCRIPT), action, 'com.anthropic.claude', *args],
+        return subprocess.run(terminal(SCRIPT, action, 'com.anthropic.claude', *args),
                               env=self.env, capture_output=True, text=True)
 
     def test_inspect_large_dump(self):
@@ -77,8 +84,7 @@ class RepairFlowTests(LargePackageDumpTests):
         self.script.write_text(SCRIPT.read_text().replace('/data/app', str(self.root / 'app'))
                                .replace('/data/user/', str(self.root / 'user') + '/')
                                .replace('/data/adb/', str(self.root / 'adb') + '/'))
-        with (self.root / 'bashenv').open('a') as f:
-            f.write('sleep() { :; }\n')
+        self.mock('sleep', 'exit 0')
         self.stage = self.root / 'app/vmdl42.tmp'
         self.stage.mkdir(parents=True)
         apkdir = self.root / 'installed'
@@ -99,11 +105,11 @@ esac''')
         (self.root / 'commit').write_text('Success\n')
 
     def run_tool(self, action, *args):
-        return subprocess.run(['bash', str(self.script), action, 'com.anthropic.claude', *args],
+        return subprocess.run(terminal(self.script, action, 'com.anthropic.claude', *args),
                               env=self.env, capture_output=True, text=True)
 
     def run_raw(self, *args):
-        return subprocess.run(['bash', str(self.script), *args],
+        return subprocess.run(terminal(self.script, *args),
                               env=self.env, capture_output=True, text=True)
 
     def test_repair_in_another_user_targets_that_user(self):

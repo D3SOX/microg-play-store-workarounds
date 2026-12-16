@@ -39,3 +39,16 @@ jobs:
         run: |
           python3 -m unittest discover -s tests
           bun test
+      # Root managers run module scripts with BusyBox, and a root terminal runs
+      # playfix.sh with mksh and toybox. See tests/shells.py.
+      - name: Regression tests in Android's shells
+        env:
+          ANDROID_SHELLS: '1'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq busybox mksh toybox original-awk
+          for f in modules/playstore-xray-privacy-filter/*.sh modules/playstore-base/module-src/*.sh modules/omk-keybox-updater/*.sh modules/play-provenance-repair/action.sh; do
+            busybox sh -n "$f"
+          done
+          mksh -n modules/play-provenance-repair/playfix.sh
+          python3 -m unittest discover -s tests
