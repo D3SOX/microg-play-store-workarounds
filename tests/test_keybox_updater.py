@@ -108,7 +108,7 @@ class KeyboxUpdaterTests(unittest.TestCase):
         script = (MODULE / 'update.sh').read_text()
         for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
                          ('/data/misc/keystore/omk', self.omk),
-                         ('/data/adb/omk_keybox_updater/backups', self.backups),
+                         ('/data/adb/omk_keybox_updater', self.root / 'state'),
                          ('WAIT_SECONDS=15', 'WAIT_SECONDS=3')):
             script = script.replace(old, str(new))
         script = __import__('re').sub(r'GOOGLE_ROOTS="[^"]*"', f'GOOGLE_ROOTS="{self.certs.root_sha256}"', script)
@@ -175,7 +175,11 @@ cp "$file" "$out"''')
         """
         for n, xml in enumerate(keyboxes, 1):
             (self.root / f'keybox{n}.xml').write_text(xml)
-        self.mock('getprop', 'echo 1')
+        self.mock('getprop', f'''case "$1" in
+ ro.vendor.build.security_patch) echo "{getattr(self, 'vendor_patch', '')}" ;;
+ ro.build.version.security_patch) ;;
+ *) echo 1 ;;
+esac''')
         self.mock('sleep', f'''n=$(($(cat "{self.root / 'sleeps'}" 2>/dev/null || echo 0) + 1))
 echo "$n" > "{self.root / 'sleeps'}"
 [ "$n" -lt {checks} ] || kill -TERM "$PPID"
@@ -373,6 +377,38 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.run_service(checks=1)
         self.assertEqual(self.description(),
                          f'[⚠️ No readable keybox. Patch levels differ from the profile] {DESCRIPTION}')
+
+    def test_description_rejects_a_certificate_that_is_not_valid_yet(self):
+        self.keybox.write_text(self.certs.keybox(30))
+        self.days_later(-1)
+        self.run_service(checks=1)
+        self.assertEqual(self.description(),
+                         f'[❌ Keybox has a certificate that is not valid yet or cannot be read] {DESCRIPTION}')
+
+    def test_patch_levels_follow_ohmykeymint_auto_values(self):
+        self.keybox.write_text(self.certs.keybox(10))
+        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
+        (self.pif_module / 'custom.pif.prop').write_text(
+            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        # The vendor level follows the device; boot_patchlevel comes from vbmeta.
+        (self.omk / 'config.toml').write_text(
+            'boot_patchlevel = "auto"\nos_patchlevel = "2026-12-05"\nvendor_patchlevel = "auto"\n')
+        self.vendor_patch = '2026-12-05'
+        self.assertEqual(self.run_service(checks=1), [])
+        (self.root / 'sleeps').unlink()
+        self.vendor_patch = '2026-10-05'
+        posted = self.run_service(checks=1)
+        self.assertEqual(posted[5], 'OhMyKeymint patch level mismatch', posted)
+
+    def test_update_shares_the_fresh_revocation_list(self):
+        self.keybox.write_text(self.certs.keybox(30, '0xdead01'))
+        state = self.root / 'state'
+        state.mkdir()
+        (state / 'status.json').write_text(json.dumps({'entries': {}}))
+        self.revoke('dead01')
+        self.run_update()
+        self.assertIn('dead01', (state / 'status.json').read_text())
+        self.assertEqual(self.description(), f'[❌ Keybox revoked] {DESCRIPTION}')
 
     def test_update_refreshes_the_description(self):
         self.keybox.write_text(self.certs.keybox(1))

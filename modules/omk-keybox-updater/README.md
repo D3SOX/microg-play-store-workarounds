@@ -26,7 +26,7 @@ When both OhMyKeymint and Play Integrity Fork are enabled and `custom.pif.prop` 
 
 ## Status
 
-The module also shows the results in brackets at the start of its description in the root manager, for example `[✅ Keybox valid until 2027-01-03. Profile valid until about 2027-01-26]`. `⚠️` means that the keybox or profile expires within the warning period above, that the patch levels differ, or that OhMyKeymint is disabled or has no readable keybox. `❌` means that the keybox is revoked or expired, or that the profile has passed its estimated expiry. The module updates the description after boot, every five minutes, and after the Action button installs a keybox.
+The module also shows the results in brackets at the start of its description in the root manager, for example `[✅ Keybox valid until 2027-01-03. Profile valid until about 2027-01-26]`. `⚠️` means that the keybox or profile expires within the warning period above, that the patch levels differ, or that OhMyKeymint is disabled or has no readable keybox. `❌` means that the keybox is revoked or expired, or that the profile has passed its estimated expiry. The module updates the description after boot, every five minutes, and each time the Action button runs.
 
 ## What it does
 

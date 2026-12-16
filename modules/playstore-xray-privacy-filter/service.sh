@@ -144,9 +144,14 @@ rehook() {
     done
 }
 
-# Names a problem for show_status: incomplete rules.
-problem() {
-    [ "$INCOMPLETE" = 0 ] || echo "Some firewall rules are missing, see boot.log"
+# Shows the status, with incomplete rules as a problem, which toggle.sh keeps.
+status() {
+    if [ "$INCOMPLETE" = 0 ]; then
+        rm -f "$PROBLEM"
+    else
+        echo "Some firewall rules are missing, see boot.log" > "$PROBLEM"
+    fi
+    locked show_status
 }
 
 # Takes the lock that toggle.sh holds for a pause or resume. Giving up without
@@ -230,7 +235,7 @@ if [ "$FAILED" = "1" ]; then
 else
     log "rules installed"
 fi
-locked show_status "$(problem)"
+status
 
 # The Play Store's DownloadService crashes on this setup when it attempts a
 # systemExempted foreground service without the required exemption. This
@@ -298,8 +303,14 @@ while sleep "$WATCH_SECONDS"; do
     [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
     locked rehook
     # Block the Play Store of users created since boot, and follow a new app ID.
+    # Without packages.list, use the app ID from boot, also for rebuilt chains.
     ID="$(packages_list_app_id)"
-    [ -z "$ID" ] || filter_app_id "$ID" packages.list
+    if [ -n "$ID" ]; then
+        APP_ID=$ID
+        filter_app_id "$ID" packages.list
+    else
+        filter_app_id "$APP_ID" "the app ID from boot"
+    fi
     [ -f "$PAUSED" ] || disable_download_service
 
     WAITED=$((WAITED + WATCH_SECONDS))
@@ -314,5 +325,5 @@ while sleep "$WATCH_SECONDS"; do
             [ "$DELAY" -le "$WATCH_MAX_SECONDS" ] || DELAY="$WATCH_MAX_SECONDS"
         fi
     fi
-    locked show_status "$(problem)"
+    status
 done

@@ -35,7 +35,7 @@ pause() {
     done
     dumpsys deviceidle whitelist +com.android.vending >/dev/null 2>&1
     log "paused for $PAUSE_SECONDS seconds"
-    show_status ""
+    show_status
 
     AT="$(date -d "@$(($(date +%s) + PAUSE_SECONDS))" '+%H:%M' 2>/dev/null)"
     echo "Privacy filter paused${AT:+ until $AT}."
@@ -65,7 +65,7 @@ resume() {
     done
     dumpsys deviceidle whitelist -com.android.vending >/dev/null 2>&1
     log "resumed"
-    show_status ""
+    show_status
     echo "Privacy filter is on again."
 }
 

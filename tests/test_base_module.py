@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 from shells import command, path
@@ -343,6 +344,7 @@ class DoctorTests(unittest.TestCase):
         self.dumps = {'com.android.vending': PLAY_DUMP, 'com.google.android.gms': GMS_DUMP}
         self.processes = 'u:r:gmscore_app:s0:c512,c768 u0_a230 4834 1183 0 0 S com.google.android.gms\n'
         self.mock('id', 'echo 0')
+        self.props = {}
 
     def mock(self, name, body):
         path = self.bin / name
@@ -360,6 +362,7 @@ class DoctorTests(unittest.TestCase):
         self.mock('dumpsys', f'cat "{self.root}/$2" 2>/dev/null')
         (self.root / 'ps').write_text(self.processes)
         self.mock('ps', f'cat "{self.root / "ps"}"')
+        self.mock('getprop', 'case "$1" in\n' + ''.join(f'  {k}) echo {v} ;;\n' for k, v in self.props.items()) + 'esac')
         return subprocess.run(command(self.script), capture_output=True, text=True,
                               env=dict(os.environ, PATH=path(self.bin)))
 
@@ -407,11 +410,34 @@ class DoctorTests(unittest.TestCase):
                      '[FAIL] The Play Integrity Fork profile expired on about 2026-01-01.',
                      '[FAIL] Several keystore modules are enabled: oh_my_keymint tricky_store.',
                      "[FAIL] OhMyKeymint's injector.toml does not list: com.google.android.gsf com.android.vending",
-                     "[FAIL] Set boot_patchlevel vendor_patchlevel in OhMyKeymint's config.toml to 2026-12-05",
+                     # vendor_patchlevel is missing, so it follows os_patchlevel.
+                     "[FAIL] Set boot_patchlevel in OhMyKeymint's config.toml to 2026-12-05,",
                      '[FAIL] Keybox updater: Keybox revoked',
                      '[WARN] Some firewall rules are missing, see boot.log',
                      'Problems: 11. Warnings: 2.'):
             self.assertIn(line, out)
+
+    def test_reads_active_targets_and_resolves_patch_levels(self):
+        (self.omk / 'injector.toml').write_text(
+            'scoop = [\n  "com.google.android.gsf",\n  "com.google.android.gms",\n  # "com.android.vending",\n]\n'
+            'deny_packages = ["com.android.vending"]\n')
+        (self.omk / 'config.toml').write_text(
+            'boot_patchlevel = "auto"\nos_patchlevel = "auto"\nsecurity_patch = "auto"\nvendor_patchlevel = "auto"\n')
+        self.props = {'ro.build.version.security_patch': '2026-12-05', 'ro.vendor.build.security_patch': '2026-12-05'}
+        (self.omk / 'keybox.xml').unlink()
+        self.module('omk_keybox_updater', '[✅ Keybox valid until 2027-01-03] Installs keyboxes.')
+        out = self.run_doctor().stdout
+        self.assertIn("[FAIL] OhMyKeymint's injector.toml does not list: com.android.vending", out)
+        self.assertIn("[ OK ] OhMyKeymint's patch levels match the profile (2026-12-05)", out)
+        self.assertIn('Not checked, because OhMyKeymint reads it from the boot image: boot_patchlevel', out)
+        self.assertIn('[FAIL] OhMyKeymint has no keybox.xml.', out)
+
+        (self.omk / 'config.toml').write_text(
+            'boot_patchlevel = "20261105"\nos_patchlevel = "latest"\nvendor_patchlevel = "2026-12-05"\n')
+        out = self.run_doctor().stdout
+        latest = time.strftime('%Y-%m-05')
+        differ = ' boot_patchlevel' + ('' if latest == '2026-12-05' else ' os_patchlevel')
+        self.assertIn(f"[FAIL] Set{differ} in OhMyKeymint's config.toml to 2026-12-05,", out)
 
     def test_missing_apps_and_modules(self):
         self.dumps = {}

@@ -9,6 +9,7 @@ MODDIR=${0%/*}
 . "$MODDIR/common.sh"
 MODULES="/data/adb/modules"
 OMK_DIR="/data/misc/keystore/omk"
+OMK_CONFIG="$OMK_DIR/config.toml"
 MICROG_PREFS="/data/data/com.google.android.gms/shared_prefs/com.google.android.gms_preferences.xml"
 PIF_PROFILE="$MODULES/playintegrityfix/custom.pif.prop"
 # The privileged permissions that the Play Store needs from the allowlist.
@@ -48,9 +49,28 @@ report_status() {
     "${line%% *}" "$2${line#* }"
 }
 
-# Prints the value of a line such as `key = "value"` in a TOML file.
-toml() {
-    sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$2" 2>/dev/null | tail -n 1
+# Prints the date that OhMyKeymint uses for its patch level $1 (security_patch,
+# os_patchlevel, vendor_patchlevel, or boot_patchlevel) as YYYY-MM-DD, as its
+# CONFIGURATION.md describes, or nothing when it cannot tell. A boot patch level
+# of "auto" comes from the boot image's vbmeta, which this does not read.
+omk_patch() {
+    value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$OMK_CONFIG" 2>/dev/null | tail -n 1)
+    case "$value" in
+        latest) date +%Y-%m-05 ;;
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "$value" ;;
+        # A decimal boot patch level, such as 20261205.
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) echo "$value" | sed 's/^\(....\)\(..\)/\1-\2-/' ;;
+        auto | '')
+            case "$1" in
+                security_patch) getprop ro.build.version.security_patch ;;
+                os_patchlevel) omk_patch security_patch ;;
+                vendor_patchlevel)
+                    vendor=$(getprop ro.vendor.build.security_patch)
+                    if [ -n "$vendor" ]; then echo "$vendor"; else omk_patch os_patchlevel; fi
+                    ;;
+            esac
+            ;;
+    esac
 }
 
 check_play_store() {
@@ -175,8 +195,11 @@ check_attestation() {
     enabled oh_my_keymint || return 0
 
     missing=""
+    # The entries of the scoop array, without comments.
+    scoop=$(awk '/^[[:space:]]*scoop[[:space:]]*=/ { on = 1 }
+        on { sub(/#.*/, ""); print; if (/\]/) exit }' "$OMK_DIR/injector.toml" 2>/dev/null)
     for pkg in $OMK_TARGETS; do
-        grep -q "\"$pkg\"" "$OMK_DIR/injector.toml" 2>/dev/null || missing="$missing $pkg"
+        echo "$scoop" | grep -q "\"$pkg\"" || missing="$missing $pkg"
     done
     if [ -z "$missing" ]; then
         ok "OhMyKeymint answers the Play Store and microG"
@@ -185,24 +208,25 @@ check_attestation() {
     fi
 
     if [ -n "$pif_patch" ]; then
-        differ=""
+        differ="" unknown=""
         for key in boot_patchlevel os_patchlevel vendor_patchlevel; do
-            value=$(toml "$key" "$OMK_DIR/config.toml")
-            [ "$key" != os_patchlevel ] || [ "$value" != auto ] || value=$(toml security_patch "$OMK_DIR/config.toml")
-            [ "$value" = "$pif_patch" ] || differ="$differ $key"
+            value=$(omk_patch "$key")
+            if [ -z "$value" ]; then
+                unknown="$unknown $key"
+            elif [ "$value" != "$pif_patch" ]; then
+                differ="$differ $key"
+            fi
         done
-        if [ -z "$differ" ]; then
-            ok "OhMyKeymint's patch levels match the profile ($pif_patch)"
-        else
+        if [ -n "$differ" ]; then
             fail "Set$differ in OhMyKeymint's config.toml to $pif_patch, the profile's patch level."
+        elif [ "$unknown" != " boot_patchlevel os_patchlevel vendor_patchlevel" ]; then
+            ok "OhMyKeymint's patch levels match the profile ($pif_patch)"
         fi
+        [ -z "$unknown" ] || hint "Not checked, because OhMyKeymint reads it from the boot image:$unknown"
     fi
 
-    if enabled omk_keybox_updater && report_status omk_keybox_updater "Keybox updater: "; then
-        :
-    elif [ ! -s "$OMK_DIR/keybox.xml" ]; then
-        fail "OhMyKeymint has no keybox.xml. See \"Keybox\" in the README."
-    fi
+    [ -s "$OMK_DIR/keybox.xml" ] || fail "OhMyKeymint has no keybox.xml. See \"Keybox\" in the README."
+    ! enabled omk_keybox_updater || report_status omk_keybox_updater "Keybox updater: " || :
 }
 
 check_privacy_filter() {

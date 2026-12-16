@@ -36,6 +36,7 @@ class PrivacyFilterTests(unittest.TestCase):
                              ('/dev/playstore_xray_privacy_filter.xray.pid', self.root / 'xray.pid'),
                              ('/dev/playstore_xray_privacy_filter.paused', self.paused),
                              ('/dev/playstore_xray_privacy_filter.lock', self.root / 'lock'),
+                             ('/dev/playstore_xray_privacy_filter.problem', self.root / 'problem'),
                              ('/data/system/packages.list', self.root / 'packages.list'),
                              ('/data/system/users', self.root / 'users')):
                 script = script.replace(old, str(new))
@@ -273,6 +274,37 @@ esac''')
         rules = self.rules()
         self.assertIn('ip6tables -w -t filter -N playstore_xray', rules.split('-L playstore_xray', 1)[1])
         self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
+
+    def test_watchdog_rebuilds_rules_without_packages_list(self):
+        # Boot finds the Play Store only through PackageManager.
+        self.hook_by_table()
+        (self.root / 'packages.list').write_text('')
+        (self.root / 'pm_uid').write_text('package:com.android.vending uid:10200\n')
+        (self.root / 'watch_limit').write_text('1')
+        sleep = self.bin / 'sleep'
+        sleep.write_text(sleep.read_text().replace(
+            'echo tick', f'rm "{self.root}/hook-ip6tables-filter"; touch "{self.root / "no_chain"}"; echo tick'))
+        self.run_script('service.sh')
+        rules = self.rules()
+        self.assertEqual(rules.count('ip6tables -w -t filter -A playstore_xray -m owner --uid-owner 10200 -j REJECT'), 2)
+
+    def test_resume_keeps_a_problem_that_service_found(self):
+        self.hook_by_table()
+        xray = self.moddir / 'bin/xray'
+        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
+        xray.chmod(0o755)
+        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
+        self.addCleanup(running.wait)
+        self.addCleanup(running.kill)
+        (self.root / 'xray.pid').write_text(f'{running.pid}\n')
+        self.mock(self.bin / 'iptables', (self.bin / 'iptables').read_text().replace(
+            'case "$*" in', 'echo "$*" | grep -q REJECT && exit 1\ncase "$*" in', 1))
+        self.run_script('service.sh')
+        warning = f'[⚠️ Some firewall rules are missing, see boot.log] {DESCRIPTION}'
+        self.assertEqual(self.description(), warning)
+        self.run_toggle()
+        self.run_toggle()
+        self.assertEqual(self.description(), warning)
 
     def test_watchdog_leaves_jumps_out_while_paused(self):
         self.hook_by_table()

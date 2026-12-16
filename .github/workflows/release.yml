@@ -29,7 +29,19 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      # Always build the tagged commit, also for manual runs from a branch.
+      # The attestation names the ref that started the run as the source, so a
+      # manual run has to start from the tag that it builds.
+      - name: Check the source ref
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::Run this workflow from the tag: gh workflow run release.yml --ref $TAG -f tag=$TAG"
+            exit 1
+          fi
+
+      # Always build the tagged commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}

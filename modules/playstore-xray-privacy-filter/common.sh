@@ -12,6 +12,8 @@ PIDFILE="/dev/playstore_xray_privacy_filter.xray.pid"
 # Holds the resume time in seconds since boot, which clock changes cannot move.
 PAUSED="/dev/playstore_xray_privacy_filter.paused"
 LOCK="/dev/playstore_xray_privacy_filter.lock"
+# A problem that service.sh found, for show_status.
+PROBLEM="/dev/playstore_xray_privacy_filter.problem"
 
 # Per-table chains owned by this module, hooked at the top of OUTPUT.
 CHAIN="playstore_xray"
@@ -69,8 +71,8 @@ set_description() {
     fi
 }
 
-# Shows whether the filter is on. $1 names a problem that only service.sh sees.
-# Call it with the lock held, so that a pause cannot change the state meanwhile.
+# Shows whether the filter is on. Call it with the lock held, so that a pause
+# cannot change the state meanwhile.
 show_status() {
     if [ -f "$PAUSED" ]; then
         UNTIL="$(cat "$PAUSED" 2>/dev/null)"
@@ -84,8 +86,8 @@ show_status() {
         set_description "❌ Off: firewall rules are missing, see boot.log"
     elif ! xray_running; then
         set_description "❌ Xray is not running, so the Play Store has no network"
-    elif [ -n "$1" ]; then
-        set_description "⚠️ $1"
+    elif [ -s "$PROBLEM" ]; then
+        set_description "⚠️ $(cat "$PROBLEM")"
     else
         set_description "✅ Filtering"
     fi

@@ -38,9 +38,11 @@ refresh() {
     return 1
 }
 
-# Prints "revoked <serial>", "expired <notAfter>", "expiring <notAfter>", or
-# "valid <notAfter>" for the current keybox, in that order. "expiring" means
-# within KEYBOX_WARN_DAYS. Prints nothing without a readable keybox.
+# Prints "revoked <serial>", "expired <notAfter>", "invalid", "expiring
+# <notAfter>", or "valid <notAfter>" for the current keybox, in that order.
+# "invalid" means that a certificate is not valid yet or cannot be parsed, and
+# "expiring" that one expires within KEYBOX_WARN_DAYS. Prints nothing without a
+# readable keybox.
 keybox_states() {
     now=$(date -u +%Y%m%d%H%M%S)
     # Shell arithmetic can be 32-bit, so add the seconds in awk.
@@ -59,8 +61,10 @@ keybox_states() {
     echo "$certs" | awk -v soon="$soon" '
         $5 == "expired" && (expired == "" || $4 + 0 < expired + 0) { expired = $4 }
         $5 == "valid" && (first == "" || $4 + 0 < first + 0) { first = $4 }
+        NF > 0 && (NF != 5 || $5 == "future") { invalid = 1 }
         END {
             if (expired != "") print "expired", expired
+            else if (invalid) print "invalid"
             else if (first != "" && first + 0 <= soon + 0) print "expiring", first
             else if (first != "") print "valid", first
         }'
@@ -87,21 +91,40 @@ profile_state() {
     fi
 }
 
+# Prints the date that OhMyKeymint uses for its patch level $1 (security_patch,
+# os_patchlevel, vendor_patchlevel, or boot_patchlevel) as YYYY-MM-DD, as its
+# CONFIGURATION.md describes, or nothing when it cannot tell. A boot patch level
+# of "auto" comes from the boot image's vbmeta, which this does not read.
+omk_patch() {
+    value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$OMK_CONFIG" 2>/dev/null | tail -n 1)
+    case "$value" in
+        latest) date +%Y-%m-05 ;;
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "$value" ;;
+        # A decimal boot patch level, such as 20261205.
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) echo "$value" | sed 's/^\(....\)\(..\)/\1-\2-/' ;;
+        auto | '')
+            case "$1" in
+                security_patch) getprop ro.build.version.security_patch ;;
+                os_patchlevel) omk_patch security_patch ;;
+                vendor_patchlevel)
+                    vendor=$(getprop ro.vendor.build.security_patch)
+                    if [ -n "$vendor" ]; then echo "$vendor"; else omk_patch os_patchlevel; fi
+                    ;;
+            esac
+            ;;
+    esac
+}
+
 # Prints "<pif_patch>" when Play Integrity Fork sets an active security patch
-# and OhMyKeymint's config.toml does not match it on boot, OS, and vendor patch
-# levels.
+# and OhMyKeymint's boot, OS, or vendor patch level is known and differs.
 patch_mismatch() {
     [ -f "$PIF_PROFILE" ] && [ -f "$OMK_CONFIG" ] || return 0
     pif_patch=$(sed -n 's/^[[:space:]]*ro\.build\.version\.security_patch=\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\)[[:space:]]*$/\1/p' \
         "$PIF_PROFILE" 2>/dev/null | tail -n 1)
     [ -n "$pif_patch" ] || return 0
-    sec_patch=$(sed -n 's/^[[:space:]]*security_patch[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' \
-        "$OMK_CONFIG" 2>/dev/null | tail -n 1)
     for key in boot_patchlevel os_patchlevel vendor_patchlevel; do
-        val=$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
-            "$OMK_CONFIG" 2>/dev/null | tail -n 1)
-        [ "$key" = os_patchlevel ] && [ "$val" = auto ] && val=$sec_patch
-        if [ "$val" != "$pif_patch" ]; then
+        val=$(omk_patch "$key")
+        if [ -n "$val" ] && [ "$val" != "$pif_patch" ]; then
             echo "$pif_patch"
             return 0
         fi
@@ -173,6 +196,7 @@ show_status() {
         off) add_status warn "OhMyKeymint is disabled" ;;
         revoked) add_status fail "Keybox revoked" ;;
         expired) add_status fail "Keybox expired on $(when "$2" | cut -d ' ' -f 1)" ;;
+        invalid) add_status fail "Keybox has a certificate that is not valid yet or cannot be read" ;;
         expiring) add_status warn "Keybox expires on $(when "$2" | cut -d ' ' -f 1)" ;;
         valid) add_status ok "Keybox valid until $(when "$2" | cut -d ' ' -f 1)" ;;
         *) add_status warn "No readable keybox" ;;
@@ -214,7 +238,8 @@ while :; do
             fetched=$today
         fi
         check
-        case "$keybox" in off) ;; valid*) problem="" ;; *) problem=$keybox ;; esac
+        # The Action button reports an invalid certificate, the description shows it.
+        case "$keybox" in off) ;; valid* | invalid) problem="" ;; *) problem=$keybox ;; esac
         if [ "$keybox" != off ] && [ "$problem" != "$notified" ]; then
             # shellcheck disable=SC2086 # split into kind and value
             if [ -z "$problem" ] || notify_keybox $problem; then
