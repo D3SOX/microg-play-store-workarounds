@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   update:
+    name: update ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
