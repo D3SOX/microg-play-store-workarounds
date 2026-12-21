@@ -43,6 +43,7 @@ body:
       options:
         - The ROM ships microG (such as LineageOS for microG)
         - I installed microG myself (such as on official LineageOS)
+        - microG is not installed yet
     validations:
       required: true
   - type: textarea

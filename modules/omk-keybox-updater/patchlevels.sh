@@ -126,6 +126,12 @@ if ! mkdir -p "$BACKUPS" || ! chmod 700 "$STATE" "$BACKUPS"; then
 fi
 BACKUP="$BACKUPS/config-$(date -u +%Y%m%d-%H%M%S)-$$.toml"
 cp "$OMK_CONFIG" "$BACKUP" || fail "Could not back up $OMK_CONFIG. Nothing changed."
+# Backup names sort by date, so the oldest come first and the new one stays.
+set -- "$BACKUPS"/config-*.toml
+while [ "$#" -gt "$KEEP_BACKUPS" ]; do
+    [ "$1" = "$BACKUP" ] || rm -f "$1"
+    shift
+done
 
 for key in $CHANGE; do
     old=$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$OMK_CONFIG" | tail -n 1)
@@ -136,12 +142,6 @@ place "$WORK/config.toml" || fail "Could not write $OMK_CONFIG. Nothing changed.
 await_reload
 case "$RESULT" in
     ok | restart | timeout)
-        # Backup names sort by date, so the oldest come first.
-        set -- "$BACKUPS"/config-*.toml
-        while [ "$#" -gt "$KEEP_BACKUPS" ]; do
-            rm -f "$1"
-            shift
-        done
         sh "$MODDIR/service.sh" --status
         case "$RESULT" in
             ok) say "- Done. OhMyKeymint uses the profile's patch level $PATCH." ;;

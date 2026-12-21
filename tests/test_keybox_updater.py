@@ -622,6 +622,18 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertIn('Restored the previous config.toml', result.stdout)
         self.assertEqual(self.config.read_text(), self.CONFIG)
 
+    def test_patchlevels_keep_five_backups_when_omk_rejects_the_change(self):
+        self.backups.mkdir(parents=True)
+        for n in range(5):
+            (self.backups / f'config-20260101-00000{n}-1.toml').write_text('old')
+        self.omk_replies('config reject')
+        result = self.run_patchlevels(config=self.CONFIG)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        backups = sorted(p.name for p in self.backups.glob('config-*.toml'))
+        self.assertEqual(len(backups), 5, backups)
+        self.assertNotIn('config-20260101-000000-1.toml', backups)
+        self.assertEqual((self.backups / backups[-1]).read_text(), self.CONFIG)
+
     def test_patchlevels_change_nothing_without_a_trust_line(self):
         config = '[trust]\nos_patchlevel = "2026-11-05"\nvendor_patchlevel = "2026-12-05"\n'
         result = self.run_patchlevels(config=config)
