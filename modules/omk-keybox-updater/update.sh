@@ -223,6 +223,12 @@ if [ -f "$KEYBOX" ]; then
     fi
     BACKUP="$BACKUPS/keybox-$(date -u +%Y%m%d-%H%M%S)-$$.xml"
     cp "$KEYBOX" "$BACKUP" || fail "Could not back up the current keybox. Nothing changed."
+    # Backup names sort by date, so the oldest come first and the new one stays.
+    set -- "$BACKUPS"/keybox-*.xml
+    while [ "$#" -gt "$KEEP_BACKUPS" ]; do
+        [ "$1" = "$BACKUP" ] || rm -f "$1"
+        shift
+    done
 fi
 
 say "- Installing the $BEST keybox"
@@ -240,12 +246,6 @@ if [ "$RESULT" = ok ]; then
     retired=$(tail -c +"$((LOG_POS + 1))" "$OMK_LOG" 2>/dev/null |
         sed -n 's/.*found \([0-9][0-9]*\) stale keybox-bound keys to retire.*/\1/p' | tail -n 1)
     [ "${retired:-0}" = 0 ] || say "  OhMyKeymint deleted $retired app keys tied to the old keybox."
-    # Backup names sort by date, so the oldest come first.
-    set -- "$BACKUPS"/keybox-*.xml
-    while [ "$#" -gt "$KEEP_BACKUPS" ]; do
-        rm -f "$1"
-        shift
-    done
     say "- Done. The keybox is valid until $(when "$BEST_EXPIRES")."
     exit 0
 fi

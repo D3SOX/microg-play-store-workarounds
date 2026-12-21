@@ -58,10 +58,7 @@
           "playstore-tcp"
         ],
         "domain": [
-          "full:play.googleapis.com",
-          "full:play-fe.googleapis.com",
-          "full:gmscompliance-pa.googleapis.com",
-          "full:remoteprovisioning.googleapis.com"
+          "full:play-fe.googleapis.com"
         ],
         "outboundTag": "direct"
       },

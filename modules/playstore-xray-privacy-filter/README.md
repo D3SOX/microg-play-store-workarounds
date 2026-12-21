@@ -5,8 +5,8 @@ Optional ARM64 root module that limits what the real Google Play Store can reach
 With the filter enabled:
 
 - The Play Store cannot download or update apps, unless you [pause the filter](#pause-to-install-apps).
-- The Play Store can reach only four Google hosts. Everything else it tries is blocked.
-- Play Store pages still load app details through those four hosts. The filter does not take the Store offline.
+- The Play Store can reach only one Google host, `play-fe.googleapis.com`. Everything else it tries is blocked, including its usage logs.
+- Play Store pages still load app details through that host. The filter does not take the Store offline.
 - Play Integrity, licensing, and app recognition keep working.
 - Aurora Store and all other apps keep normal networking. The filter does not use Android's VPN slot.
 
@@ -22,13 +22,10 @@ At the start of `service.sh`, before Xray starts and before the Play Store can r
 
 Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. Every 30 seconds, it adds rules for users created since boot. It also checks that `OUTPUT` still jumps to its chains, unless the filter is paused. If something else removed a jump or a chain, for example by rebuilding `OUTPUT`, the module adds it back, with all its rules, and logs a warning. Without the jumps, the Play Store would have unfiltered network access until the next reboot. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
 
-Xray lets TLS connections through to these hosts and drops all other Play Store TCP traffic:
+Xray lets TLS connections through to this host and drops all other Play Store TCP traffic:
 
 ```text
-play.googleapis.com
 play-fe.googleapis.com
-gmscompliance-pa.googleapis.com
-remoteprovisioning.googleapis.com
 ```
 
 ```text
@@ -36,7 +33,7 @@ com.android.vending (all users)
     IPv6, ICMP, UDP except 53  ->  REJECT
     UDP 53                     ->  Xray DNS :10853
     TCP                        ->  Xray :12345
-                                     allowed hosts above  ->  DIRECT
+                                     allowed host above   ->  DIRECT
                                      everything else      ->  BLACKHOLE
 
 all other apps                 ->  normal networking
@@ -45,13 +42,21 @@ all other apps                 ->  normal networking
 These Store and CDN hosts stayed blocked in testing:
 
 ```text
+play.googleapis.com
+play.google.com
+www.googleapis.com
 play-lh.googleusercontent.com
 play-apps-features.googleusercontent.com
+playconsole.static.usercontent.goog
+youtube.googleapis.com
+i.ytimg.com
 android.clients.google.com
 *.gvt1.com
 playstoregatewayadapter-pa.googleapis.com
 prod-lt-playstoregatewayadapter-pa.googleapis.com
 ```
+
+`play.googleapis.com` receives the Play Store's usage logs (`/play/log`). While it is blocked, the Play Store retries the upload about three times a minute. The retries end at Xray on the phone and send nothing. Versions before 1.9 also allowed `play.googleapis.com`, `gmscompliance-pa.googleapis.com`, and `remoteprovisioning.googleapis.com`. Play Integrity does not need them, and the Play Store never contacted the last two in testing. Remote key provisioning runs in its own app, `com.android.rkpdapp`, which the filter does not touch.
 
 The module also disables the Play Store's `com.google.android.finsky.downloadservice.DownloadService` for each user that has the Play Store, and removes the Play Store from the device-idle whitelist. `playstore-base` normally adds that entry so downloads work, and it skips it while this module is enabled. `IntegrityService` stays enabled.
 
@@ -167,6 +172,8 @@ LICENSED
 ```
 
 A Play Store update stayed at 0 bytes until it was cancelled, and the app did not change.
+
+On 2026-12-21, the same device ran Android 17 and official LineageOS 24 with Play Store 54.1.11-34. With only `play-fe.googleapis.com` allowed, the 1.9 allowlist, it returned `MEETS_BASIC_INTEGRITY`, `MEETS_DEVICE_INTEGRITY`, `MEETS_STRONG_INTEGRITY`, `PLAY_RECOGNIZED`, and `LICENSED` right away and again after 3 hours of normal use, and Play Store pages still loaded. Each integrity check used only `play-fe.googleapis.com`.
 
 On 2026-11-16, the same device ran Android 17 and official LineageOS 24 with microG installed as normal apps and `playstore-base` 1.4. With filter 1.5, it returned `MEETS_BASIC_INTEGRITY`, `MEETS_DEVICE_INTEGRITY`, and `MEETS_STRONG_INTEGRITY`. The filter found the Play Store's new UID by itself after the Play Store replaced microG Companion. The filter blocked the Play Store's attempts to download its own split APKs, as intended.
 

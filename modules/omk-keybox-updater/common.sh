@@ -1,5 +1,6 @@
 #!/system/bin/sh
-# Shared by update.sh and service.sh, which set MODDIR before they source it.
+# Shared by update.sh, patchlevels.sh, and service.sh, which set MODDIR,
+# OMK_CONFIG, and PIF_PROFILE before they source it.
 # shellcheck disable=SC2034 # used by the scripts that source this file
 
 STATUS_URL="https://android.googleapis.com/attestation/status"
@@ -36,4 +37,39 @@ set_description() {
     else
         chmod 0644 "$prop.$$" && mv -f "$prop.$$" "$prop"
     fi
+}
+
+enabled() {
+    [ -d "$1" ] && [ ! -e "$1/disable" ] && [ ! -e "$1/remove" ]
+}
+
+# Prints the date that OhMyKeymint uses for its patch level $1 (security_patch,
+# os_patchlevel, vendor_patchlevel, or boot_patchlevel) as YYYY-MM-DD, as its
+# CONFIGURATION.md describes, or nothing when it cannot tell. A boot patch level
+# of "auto" comes from the boot image's vbmeta, which this does not read.
+omk_patch() {
+    value=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$OMK_CONFIG" 2>/dev/null | tail -n 1)
+    case "$value" in
+        latest) date +%Y-%m-05 ;;
+        [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "$value" ;;
+        # A decimal boot patch level, such as 20261205.
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) echo "$value" | sed 's/^\(....\)\(..\)/\1-\2-/' ;;
+        auto | '')
+            case "$1" in
+                security_patch) getprop ro.build.version.security_patch ;;
+                os_patchlevel) omk_patch security_patch ;;
+                vendor_patchlevel)
+                    vendor=$(getprop ro.vendor.build.security_patch)
+                    if [ -n "$vendor" ]; then echo "$vendor"; else omk_patch os_patchlevel; fi
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+# Prints the security patch that the Play Integrity Fork profile sets, as
+# YYYY-MM-DD, or nothing when the profile sets none.
+profile_patch() {
+    sed -n 's/^[[:space:]]*ro\.build\.version\.security_patch=\([0-9]\{4\}-[0-9][0-9]-[0-9][0-9]\)[[:space:]]*$/\1/p' \
+        "$PIF_PROFILE" 2>/dev/null | tail -n 1
 }

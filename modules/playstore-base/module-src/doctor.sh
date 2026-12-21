@@ -219,6 +219,7 @@ check_attestation() {
         done
         if [ -n "$differ" ]; then
             fail "Set$differ in OhMyKeymint's config.toml to $pif_patch, the profile's patch level."
+            [ ! -f "$MODULES/omk_keybox_updater/patchlevels.sh" ] || hint "Run su -c 'sh $MODULES/omk_keybox_updater/patchlevels.sh' to set them."
         elif [ "$unknown" != " boot_patchlevel os_patchlevel vendor_patchlevel" ]; then
             ok "OhMyKeymint's patch levels match the profile ($pif_patch)"
         fi

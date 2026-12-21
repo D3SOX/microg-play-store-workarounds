@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-  # update-xray.yml starts this for its pull requests.
+  # update-pins.yml starts this for its pull requests.
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -26,10 +26,10 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version-file: .bun-version
       - name: Shell checks
         run: |
-          BASH_SCRIPTS="scripts/build-release.sh scripts/update-xray.sh modules/playstore-base/build-module.sh"
+          BASH_SCRIPTS="scripts/build-release.sh scripts/update-xray.sh scripts/update-bun.sh modules/playstore-base/build-module.sh"
           SH_SCRIPTS="$(echo modules/play-provenance-repair/*.sh modules/playstore-xray-privacy-filter/*.sh modules/playstore-base/module-src/*.sh modules/omk-keybox-updater/*.sh)"
           for f in $BASH_SCRIPTS; do bash -n "$f"; done
           for f in $SH_SCRIPTS; do sh -n "$f"; done
