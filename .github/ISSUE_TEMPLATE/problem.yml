@@ -1,0 +1,64 @@
+name: Problem with the setup or a module
+description: A verdict is wrong, a module fails, or a step of the guide does not work.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [Troubleshooting](https://github.com/D3SOX/microg-play-store-workarounds#troubleshooting) section of the README first.
+
+        Never post your `keybox.xml`, its private key, or logcat lines from microG's authenticator, which can contain OAuth tokens.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Name the setup step if you followed the guide.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Setup check
+      description: |
+        Tap the Action button of `playstore-base` and paste its output, or run:
+        `su -c 'sh /data/adb/modules/playstore_base/doctor.sh'`
+        Write "not installed" if you have not installed `playstore-base` yet.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: verdicts
+    attributes:
+      label: Play Integrity verdicts
+      description: The verdicts from a checker you installed through the Play Store, such as Play Integrity API Checker.
+      placeholder: |
+        deviceRecognitionVerdict  MEETS_BASIC_INTEGRITY
+        appRecognitionVerdict     PLAY_RECOGNIZED
+        appLicensingVerdict       LICENSED
+      render: text
+  - type: dropdown
+    id: setup
+    attributes:
+      label: microG
+      options:
+        - The ROM ships microG (such as LineageOS for microG)
+        - I installed microG myself (such as on official LineageOS)
+    validations:
+      required: true
+  - type: textarea
+    id: device
+    attributes:
+      label: Device and versions
+      description: Device model, ROM and Android version, microG and Play Store versions, root manager, Zygisk implementation, keystore module, and the versions of this repository's modules you use.
+      placeholder: |
+        Pixel 8 Pro, LineageOS 24 (Android 17), microG 0.3.18, Play Store 54.1.11-34
+        KernelSU Next 3.4.2, NeoZygisk 2.4, Play Integrity Fork v19, OhMyKeymint 1.3.0
+        playstore-base 1.6.1, omk-keybox-updater 1.3
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Other output that shows the problem, such as an installer or Action button output, `boot.log` of the privacy filter, or logcat lines.
+      render: text
