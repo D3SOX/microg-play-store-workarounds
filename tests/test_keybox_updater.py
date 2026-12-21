@@ -114,6 +114,15 @@ class KeyboxUpdaterTests(unittest.TestCase):
         script = __import__('re').sub(r'GOOGLE_ROOTS="[^"]*"', f'GOOGLE_ROOTS="{self.certs.root_sha256}"', script)
         self.script = moddir / 'update.sh'
         self.script.write_text(script)
+        patchlevels = (MODULE / 'patchlevels.sh').read_text()
+        for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
+                         ('/data/adb/modules/playintegrityfix', self.root / 'pif_module'),
+                         ('/data/misc/keystore/omk', self.omk),
+                         ('/data/adb/omk_keybox_updater', self.root / 'state'),
+                         ('WAIT_SECONDS=15', 'WAIT_SECONDS=3')):
+            patchlevels = patchlevels.replace(old, str(new))
+        self.patchlevels = moddir / 'patchlevels.sh'
+        self.patchlevels.write_text(patchlevels)
         service = (MODULE / 'service.sh').read_text()
         self.pif_module = self.root / 'pif_module'
         self.pif_module.mkdir()
@@ -161,7 +170,9 @@ cp "$file" "$out"''')
     def omk_replies(self, *replies):
         lines = {'ok': '[INFO] keymint::keybox - active keybox identity updated from keybox.xml (fallback=false)\n'
                        '[INFO] keymint::keymaster::db - found 3 stale keybox-bound keys to retire',
-                 'reject': '[WARN] keymint::keybox - invalid keybox.xml at keybox.xml: bad key; rewriting bundled template'}
+                 'reject': '[WARN] keymint::keybox - invalid keybox.xml at keybox.xml: bad key; rewriting bundled template',
+                 'config': '[INFO] keymint::config - config updated via watcher',
+                 'config reject': '[ERROR] keymint::config - failed to resolve changed patch levels; keeping previous values'}
         self.replies.write_text(''.join(lines[r] + '\n' for r in replies))
 
     def run_update(self):
@@ -562,6 +573,78 @@ echo "$n" > "{self.root / 'sleeps'}"
         result = self.run_update()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('Could not download the revocation list', result.stdout)
+
+    def run_patchlevels(self, pif_patch='2026-12-05', config=None):
+        if pif_patch:
+            (self.pif_module / 'custom.pif.prop').write_text(
+                f'MODEL=Pixel 6a\nro.build.version.security_patch={pif_patch}\n')
+        if config is not None:
+            self.config.write_text(config)
+        self.mock('getprop', 'echo 2026-10-05')
+        env = dict(os.environ, PATH=path(self.bin), TMPDIR=str(self.root))
+        return subprocess.run(command(self.patchlevels), env=env, capture_output=True, text=True)
+
+    @property
+    def config(self):
+        return self.omk / 'config.toml'
+
+    CONFIG = ('version = 3\n\n[crypto]\nroot_kek_seed = "secret"\n\n[trust]\nos_version = "auto"\n'
+              'security_patch = "auto"\nos_patchlevel = "2026-11-05"\nvendor_patchlevel = "auto"\n'
+              '  boot_patchlevel = "auto"  # from vbmeta\nvb_key = "auto"\n\n[device]\nmodel = "Pixel 8 Pro"\n')
+
+    def test_patchlevels_match_the_profile(self):
+        self.omk_replies('config')
+        result = self.run_patchlevels(config=self.CONFIG)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.config.read_text(), self.CONFIG.replace(
+            'os_patchlevel = "2026-11-05"', 'os_patchlevel = "2026-12-05"').replace(
+            'vendor_patchlevel = "auto"', 'vendor_patchlevel = "2026-12-05"').replace(
+            '  boot_patchlevel = "auto"  # from vbmeta', 'boot_patchlevel = "2026-12-05"'))
+        self.assertIn('os_patchlevel: "2026-11-05" -> "2026-12-05"', result.stdout)
+        self.assertIn('OhMyKeymint uses the profile\'s patch level 2026-12-05', result.stdout)
+        self.assertEqual([p.read_text() for p in self.backups.glob('config-*.toml')], [self.CONFIG])
+        self.assertEqual(self.backups.stat().st_mode & 0o777, 0o700)
+        self.assertEqual([p.name for p in self.omk.iterdir() if p.name.startswith('.')], [])
+
+    def test_patchlevels_change_nothing_when_they_match(self):
+        config = ('[trust]\nos_patchlevel = "2026-12-05"\nvendor_patchlevel = "2026-12-05"\n'
+                  'boot_patchlevel = "20261205"\n')
+        result = self.run_patchlevels(config=config)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('They match the profile\'s 2026-12-05. Nothing changed.', result.stdout)
+        self.assertEqual(self.config.read_text(), config)
+        self.assertFalse(self.backups.exists())
+
+    def test_patchlevels_restore_config_when_omk_rejects_it(self):
+        self.omk_replies('config reject')
+        result = self.run_patchlevels(config=self.CONFIG)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Restored the previous config.toml', result.stdout)
+        self.assertEqual(self.config.read_text(), self.CONFIG)
+
+    def test_patchlevels_change_nothing_without_a_trust_line(self):
+        config = '[trust]\nos_patchlevel = "2026-11-05"\nvendor_patchlevel = "2026-12-05"\n'
+        result = self.run_patchlevels(config=config)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('has no single boot_patchlevel line in [trust]', result.stdout)
+        self.assertEqual(self.config.read_text(), config)
+        self.assertFalse(self.backups.exists())
+
+    def test_patchlevels_ignore_keys_outside_trust(self):
+        config = '[device]\nos_patchlevel = "x"\n' + self.CONFIG
+        result = self.run_patchlevels(config=config)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.config.read_text().startswith('[device]\nos_patchlevel = "x"\n'))
+
+    def test_patchlevels_skip_without_profile_patch(self):
+        (self.pif_module / 'custom.pif.prop').write_text('#ro.build.version.security_patch=2026-12-05\n')
+        result = self.run_patchlevels(pif_patch=None, config=self.CONFIG)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('sets no security patch', result.stdout)
+        (self.pif_module / 'disable').touch()
+        result = self.run_patchlevels(config=self.CONFIG)
+        self.assertIn('Play Integrity Fork is not enabled', result.stdout)
+        self.assertEqual(self.config.read_text(), self.CONFIG)
 
     def test_requires_enabled_ohmykeymint(self):
         (self.omk_module / 'disable').touch()

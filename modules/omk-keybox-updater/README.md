@@ -1,15 +1,16 @@
 # OhMyKeymint keybox updater
 
-Root module that replaces [OhMyKeymint](https://github.com/qwq233/OhMyKeymint)'s keybox with the newest valid public keybox when you tap its Action button. It checks every downloaded keybox on the phone first and installs nothing that is expired, revoked, or has a chain that does not end in one of Google's attestation roots.
+Root module that replaces [OhMyKeymint](https://github.com/qwq233/OhMyKeymint)'s keybox with the newest valid public keybox when you tap its Action button, and sets OhMyKeymint's patch levels to the [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) profile's. It checks every downloaded keybox on the phone first and installs nothing that is expired, revoked, or has a chain that does not end in one of Google's attestation roots.
 
 It never changes the keybox in the background. Each keybox change makes OhMyKeymint delete the app keys tied to the old keybox, so some apps may ask you to sign in again. Updating only when you choose keeps that under your control.
 
 ## Use it
 
-Flash the ZIP in your root manager and reboot. When your Play Integrity verdict drops, or the keybox is about to expire, tap the module's **Action** button. You can also run it from a root shell:
+Flash the ZIP in your root manager and reboot. When your Play Integrity verdict drops, the keybox is about to expire, or you have generated a new Play Integrity Fork profile, tap the module's **Action** button. You can also run its two steps from a root shell:
 
 ```sh
 su -c 'sh /data/adb/modules/omk_keybox_updater/update.sh'
+su -c 'sh /data/adb/modules/omk_keybox_updater/patchlevels.sh'
 ```
 
 It needs OhMyKeymint installed and enabled, network access, and `curl`.
@@ -22,7 +23,7 @@ To check for revocation, the module downloads Google's revocation list after boo
 
 If [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) is enabled, the module also reads the estimated expiry that `autopif4.sh` writes into `custom.pif.prop`. It posts a notification three days before that date and another one on or after that date. Tap Play Integrity Fork's Action button to generate a new profile, unless you pinned a different device fingerprint in `custom.pif.prop`, because the Action button overwrites it (see [Only `MEETS_BASIC_INTEGRITY`](../../README.md#only-meets_basic_integrity)). The date is an estimate, so the profile can stop working earlier or later. This check works without OhMyKeymint and changes nothing.
 
-When both OhMyKeymint and Play Integrity Fork are enabled and `custom.pif.prop` sets `ro.build.version.security_patch`, the module also notifies you if `boot_patchlevel`, `os_patchlevel`, or `vendor_patchlevel` in `/data/misc/keystore/omk/config.toml` does not match it.
+When both OhMyKeymint and Play Integrity Fork are enabled and `custom.pif.prop` sets `ro.build.version.security_patch`, the module also notifies you if `boot_patchlevel`, `os_patchlevel`, or `vendor_patchlevel` in `/data/misc/keystore/omk/config.toml` does not match it. Tap the Action button to [set them](#patch-levels).
 
 ## Status
 
@@ -51,6 +52,12 @@ A keybox counts as valid when:
 - each chain ends in one of [Google's attestation roots](https://android.googleapis.com/attestation/root).
 
 The module does not verify certificate signatures, so it does not prove that Google issued the chain. It also does not check that the private key matches its certificate. OhMyKeymint checks the key itself and rejects a keybox that does not match.
+
+## Patch levels
+
+OhMyKeymint's `boot_patchlevel`, `os_patchlevel`, and `vendor_patchlevel` must match the security patch of the Play Integrity Fork profile, or the verdict can drop to `MEETS_BASIC_INTEGRITY`. After it updates the keybox, the Action button sets each of them that differs to the `ro.build.version.security_patch` date in `custom.pif.prop`. It also sets a `boot_patchlevel` of `auto`, because OhMyKeymint then reads it from the boot image. It skips this step when Play Integrity Fork is disabled or its profile sets no security patch, and it never changes the patch levels in the background.
+
+It copies `config.toml` to `/data/adb/omk_keybox_updater/backups/` first and keeps the five newest copies. The file also holds OhMyKeymint's secrets, so only root can read them. It changes only those three lines in `[trust]`, then renames the new file into place in one step with the old file's owner, mode, and SELinux label. OhMyKeymint applies new patch levels without a reboot. If its log reports that it could not apply them, the module restores the previous file, since OhMyKeymint would not start with it.
 
 ## Install and rollback
 
