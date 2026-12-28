@@ -10,7 +10,9 @@ MODDIR=${0%/*}
 PAUSE_SECONDS=600
 
 pause() {
-    if ! iptables -w -C OUTPUT -j "$CHAIN" 2>/dev/null; then
+    # Without rules, the Play Store was not found yet.
+    if ! iptables -w -C OUTPUT -j "$CHAIN" 2>/dev/null ||
+        ! iptables -w -S "$CHAIN" 2>/dev/null | grep -q REJECT; then
         echo "The filter is not active, so there is nothing to pause."
         echo "Check $BOOTLOG."
         return 1
@@ -51,14 +53,14 @@ pause() {
 resume() {
     FAILED=0
     for SPEC in $TABLES; do
-        # Something else may have deleted the chain. service.sh refills it.
-        "${SPEC%:*}" -w -t "${SPEC#*:}" -N "$CHAIN" 2>/dev/null
+        # This fails when something else just deleted the chain. service.sh
+        # soon creates and fills it again, also during a pause.
         "${SPEC%:*}" -w -t "${SPEC#*:}" -C OUTPUT -j "$CHAIN" 2>/dev/null ||
             "${SPEC%:*}" -w -t "${SPEC#*:}" -I OUTPUT 1 -j "$CHAIN" || FAILED=1
     done
     if [ "$FAILED" = "1" ]; then
         log "ERROR could not turn the filter back on"
-        echo "Could not turn the filter back on. Reboot to restore it."
+        echo "Could not turn the filter back on. Try again in a minute, or reboot."
         return 1
     fi
     rm -f "$PAUSED"

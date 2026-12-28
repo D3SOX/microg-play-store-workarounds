@@ -122,12 +122,13 @@ package_manager_uid() {
 # a pause cannot start between the check and the insert.
 REHOOK_ERRORS=" "
 rehook() {
-    [ ! -f "$PAUSED" ] || return 0
     for SPEC in $TABLES; do
         BIN=${SPEC%:*} TABLE=${SPEC#*:}
-        "$BIN" -w -t "$TABLE" -C OUTPUT -j "$CHAIN" 2>/dev/null && continue
-        # filter_app_id then puts the rules back.
+        # filter_app_id then puts the rules back, also during a pause, so that
+        # the end of the pause turns on a complete filter.
         "$BIN" -w -t "$TABLE" -N "$CHAIN" 2>/dev/null
+        [ ! -f "$PAUSED" ] || continue
+        "$BIN" -w -t "$TABLE" -C OUTPUT -j "$CHAIN" 2>/dev/null && continue
         if "$BIN" -w -t "$TABLE" -I OUTPUT 1 -j "$CHAIN" 2>/dev/null; then
             log "WARNING $BIN $TABLE OUTPUT lost its jump to $CHAIN; restored it"
             REHOOK_ERRORS="$(echo "$REHOOK_ERRORS" | sed "s/ $SPEC / /")"

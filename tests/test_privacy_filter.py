@@ -55,7 +55,8 @@ echo tick >> "{self.state / 'boot.log'}"
         self.mock(self.moddir / 'bin/xray', 'exit 0')
         for name in ('iptables', 'ip6tables'):
             self.mock(self.bin / name, f'''echo "{name} $*" >> "{self.root / 'rules'}"
-case "$*" in *" -C OUTPUT "*) [ -f "{self.root / 'hooked'}" ] || exit 1 ;; *" -C "*|*" -D "*) exit 1 ;; esac
+case "$*" in *" -C OUTPUT "*) [ -f "{self.root / 'hooked'}" ] || exit 1 ;; *" -C "*|*" -D "*) exit 1 ;;
+ *" -S "*) [ ! -f "{self.root / 'hooked'}" ] || echo "-A playstore_xray -j REJECT" ;; esac
 [ -f "{self.root / 'fail'}" ] && echo "$*" | grep -qf "{self.root / 'fail'}" && exit 1
 exit 0''')
         self.mock(self.bin / 'ss', f'cat "{self.root / "listening"}" 2>/dev/null')
@@ -249,6 +250,7 @@ case "$*" in
  *" -N "*) [ ! -f "$chain" ] && touch "$chain" ;;
  *" -F "*) : > "$chain" ;;
  *" -X "*) rm "$chain" ;;
+ *" -S "*) cat "$chain" ;;
  *" -C "*) grep -qxF -e "$rule" "$chain" ;;
  *" -A "*|*" -I "*) [ -f "$chain" ] && echo "$rule" >> "$chain" ;;
 esac''')
@@ -303,15 +305,29 @@ done''')
         self.run_script('service.sh')
         self.assertIn('--uid-owner 10200 -j REJECT', self.chain('ip6tables-filter'))
 
-    def test_resume_restores_a_chain_deleted_during_the_pause(self):
+    def test_pause_ends_only_with_complete_rules(self):
+        # Something else deletes the chains during a pause. The filter must not
+        # claim to be on until the watchdog has filled them again.
         self.hook_by_table()
+        toggle, out = self.moddir / 'toggle.sh', self.root / 'out'
+        (self.root / 'watch_limit').write_text('2')
+        self.on_tick(f'''if [ "$(wc -l < "{self.root / 'watch'}")" = 1 ]; then
+ sh "{toggle}" >/dev/null; rm "{self.root}"/chain-*; sh "{toggle}" > "{out}"; cp "{self.paused}" "{self.root}/still"
+else
+ cp "{self.root}/chain-ip6tables-filter" "{self.root}/refilled"; sh "{toggle}" >> "{out}"
+fi''')
         self.run_script('service.sh')
-        self.run_toggle()
-        for chain in self.root.glob('chain-*'):
-            chain.unlink()
-        result = self.run_toggle()
-        self.assertIn('on again', result.stdout)
+        self.assertTrue((self.root / 'still').exists())
+        self.assertRegex(out.read_text(), r'^Could not turn the filter back on.*\nPrivacy filter is on again')
+        self.assertIn(f'--uid-owner {UID} -j REJECT', (self.root / 'refilled').read_text())
         self.assertEqual(len(list(self.root.glob('hook-*'))), 3)
+
+    def test_action_refuses_to_pause_before_the_play_store_was_found(self):
+        self.hook_by_table()
+        (self.root / 'packages.list').write_text('')
+        self.run_script('service.sh')
+        self.assertIn('not active', self.run_toggle().stdout)
+        self.assertFalse(self.paused.exists())
 
     def test_filters_a_play_store_installed_after_boot(self):
         self.hook_by_table()
@@ -555,7 +571,7 @@ esac''')
         (self.root / 'fail').write_text('-I OUTPUT\n')
         result = self.run_toggle()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Reboot', result.stdout)
+        self.assertIn('Could not turn the filter back on', result.stdout)
         self.assertTrue(self.paused.exists())
 
     def test_resume_command_does_nothing_unless_paused(self):
