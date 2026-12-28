@@ -21,12 +21,12 @@ com.android.vending (all users)
     IPv6, ICMP, UDP  ->  REJECT
     TCP              ->  Xray on 127.0.0.1:12345
                            TLS to play-fe.googleapis.com  ->  DIRECT
-                           everything else                ->  BLACKHOLE
+                           everything else                ->  BLOCK
 
 all other apps       ->  normal networking
 ```
 
-Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. If no user has the Play Store yet, it waits until you install it. Every 30 seconds, the module adds rules for users created since boot, and puts back rules, chains, and jumps from `OUTPUT` that something else removed, for example another firewall app that runs `iptables -F`. While the filter is paused, it leaves the jumps out. The Play Store can reach the network unfiltered until the module notices, which takes up to 30 seconds. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
+Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. If no user has the Play Store yet, it waits until you install it. Every 30 seconds, the module adds rules for users created since boot, and puts back rules, chains, and jumps from `OUTPUT` that something else removed, for example another firewall app that runs `iptables -F`. While the filter is paused, it leaves the jumps out. The Play Store can reach the network unfiltered until the module notices, which takes up to 30 seconds. If Xray fails to start, the Play Store has no network access at all. Xray ignores settings it does not know, so the block outbound in `config.json` also redirects to a closed local port. If a future Xray version renames the `firewall` setting, blocked traffic still cannot leave the phone. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
 
 `play.googleapis.com` receives the Play Store's usage logs (`/play/log`). While it is blocked, the Play Store retries the upload about three times a minute. The retries end at Xray on the phone and send nothing. Remote key provisioning runs in its own app, `com.android.rkpdapp`, which the filter does not touch.
 
