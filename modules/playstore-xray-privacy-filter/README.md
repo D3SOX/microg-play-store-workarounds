@@ -123,10 +123,10 @@ In an earlier test, a Play Store update stayed at 0 bytes until it was cancelled
 The module ZIP does not include Xray. The installer downloads this official release:
 
 ```text
-Version:  v26.11.9
-Archive:  https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-android-arm64-v8a.zip
-SHA-256:  edcefc25b9b3195b11e18624c8269a969d6aabc39c6298a9a5ab29de15d46f3b
-Source:   https://github.com/XTLS/Xray-core/tree/v26.11.9
+Version:  v26.12.22
+Archive:  https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-android-arm64-v8a.zip
+SHA-256:  ba5dd0993cb79f43f061cdc786d1b01bd7476782696d787b4e43388daf129373
+Source:   https://github.com/XTLS/Xray-core/tree/v26.12.22
 ```
 
-Xray-core is licensed under [MPL-2.0](https://github.com/XTLS/Xray-core/blob/v26.11.9/LICENSE).
+Xray-core is licensed under [MPL-2.0](https://github.com/XTLS/Xray-core/blob/v26.12.22/LICENSE).
