@@ -343,6 +343,8 @@ fi''')
     def test_removal_without_a_full_reboot_stops_the_watchdog(self):
         # KernelSU's soft restart runs uninstall.sh while the watchdog lives.
         self.hook_by_table()
+        # No DownloadService to restore, which uninstall.sh does in the background.
+        self.mock(self.bin / 'cmd', 'exit 0')
         (self.root / 'watch_limit').write_text('3')
         self.on_tick(f'sh "{self.moddir / "uninstall.sh"}"; mkdir -p "{self.state}"')
         self.run_script('service.sh')
