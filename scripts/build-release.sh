@@ -7,17 +7,15 @@ rm -rf "$DIST"
 mkdir -p "$DIST"
 
 # Never package local build output: base module builds contain Google's APK.
-EXCLUDE=('*.zip' '*.apk' 'bin/xray')
+EXCLUDE=('*.zip' '*.apk')
 
 # Source-only base bundle. The user's Play Store APK is intentionally absent.
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/playstore_base_module_source"
-cp -a "$ROOT/modules/playstore-base/." "$TMP/playstore_base_module_source/"
+cp -a "$ROOT/modules/playstore-base" "$TMP/playstore_base_module_source"
 (
   cd "$TMP"
-  zip -qr "$DIST/playstore_base_module_source.zip" playstore_base_module_source \
-    -x "${EXCLUDE[@]/#/playstore_base_module_source/}"
+  zip -qr "$DIST/playstore_base_module_source.zip" playstore_base_module_source -x "${EXCLUDE[@]}"
 )
 
 # With RELEASE_TAG and GITHUB_REPOSITORY set, also write to dist/update the
@@ -26,13 +24,13 @@ cp -a "$ROOT/modules/playstore-base/." "$TMP/playstore_base_module_source/"
 # publishes them on the update branch. Build from a checkout of the tag.
 RELEASE_URL=""
 if [[ -n "${RELEASE_TAG:-}" ]]; then
-  [[ "$RELEASE_TAG" =~ ^v[0-9.]+$ && "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
-    echo "Invalid RELEASE_TAG or GITHUB_REPOSITORY" >&2
+  [[ "$RELEASE_TAG" =~ ^v[0-9.]+$ ]] || {
+    echo "Invalid RELEASE_TAG: $RELEASE_TAG" >&2
     exit 1
   }
   RELEASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG"
   mkdir "$DIST/update"
-  PREVIOUS=$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+  PREVIOUS=$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v*' HEAD^)
 fi
 
 # Writes the changelog that root managers show for an update of a module: the
@@ -40,15 +38,15 @@ fi
 changelog() {
   local name dir=$1 commits
   name=$(sed -n 's/^name=//p' "$ROOT/$dir/module.prop")
-  commits=$(git -C "$ROOT" log --no-merges --format='- %s' "${PREVIOUS:+$PREVIOUS..}HEAD" \
+  commits=$(git -C "$ROOT" log --no-merges --format='- %s' "$PREVIOUS..HEAD" \
     -- "$dir" ":(exclude)$dir/*.md")
   printf '## %s %s\n\n%s\n\n[All changes in %s](https://github.com/%s/releases/tag/%s)\n' \
     "$name" "$VERSION" "${commits:-"- No changes since $PREVIOUS."}" \
     "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$RELEASE_TAG"
 }
 
-# Module metadata is the source of truth for archive names. The playstore-base
-# ZIP has no APKs. Its installer copies the installed Play Store and GmsCore.
+# The playstore-base ZIP has no APKs. Its installer copies the installed Play
+# Store and GmsCore.
 for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-updater playstore-base/module-src; do
   MODDIR="$ROOT/modules/$MODULE"
   ID=$(sed -n 's/^id=//p' "$MODDIR/module.prop")
@@ -73,6 +71,3 @@ for MODULE in playstore-xray-privacy-filter play-provenance-repair omk-keybox-up
       "$VERSION" "$VERSION_CODE" "$RELEASE_URL/$ARCHIVE" "${UPDATE_JSON%.json}-changelog.md" > "$DIST/update/$ID.json"
   fi
 done
-
-# Print hashes for the build log without creating separate checksum assets.
-sha256sum "$DIST"/*.zip

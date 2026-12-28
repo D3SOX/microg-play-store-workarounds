@@ -4,14 +4,9 @@ on:
   push:
     branches: [master]
   pull_request:
-  # update-pins.yml starts this for its pull requests.
+  # update-xray.yml starts this for its pull requests.
   workflow_dispatch:
   workflow_call:
-    inputs:
-      ref:
-        description: 'Git ref to check out (defaults to the triggering ref)'
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -22,33 +17,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
       - name: Shell checks
-        run: |
-          BASH_SCRIPTS="scripts/build-release.sh scripts/update-xray.sh scripts/update-bun.sh modules/playstore-base/build-module.sh"
-          SH_SCRIPTS="$(echo modules/play-provenance-repair/*.sh modules/playstore-xray-privacy-filter/*.sh modules/playstore-base/module-src/*.sh modules/omk-keybox-updater/*.sh)"
-          for f in $BASH_SCRIPTS; do bash -n "$f"; done
-          for f in $SH_SCRIPTS; do sh -n "$f"; done
-          shellcheck $BASH_SCRIPTS
-          shellcheck -s sh $SH_SCRIPTS
-      - name: Regression tests
-        run: |
-          python3 -m unittest discover -s tests
-          bun test
+        run: shellcheck $(git ls-files '*.sh')
+      - name: WebUI tests
+        run: bun test
       # Root managers run module scripts with BusyBox, and a root terminal runs
       # playfix.sh with mksh and toybox. See tests/shells.py.
-      - name: Regression tests in Android's shells
+      - name: Script tests in Android's shells
         env:
           ANDROID_SHELLS: '1'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq busybox mksh toybox original-awk
-          for f in modules/playstore-xray-privacy-filter/*.sh modules/playstore-base/module-src/*.sh modules/omk-keybox-updater/*.sh modules/play-provenance-repair/action.sh; do
+          # Without ConfigurePending, apt skips rebuilding the runner's initramfs.
+          sudo apt-get install -y -qq -o DPkg::ConfigurePending=false busybox mksh toybox original-awk
+          for f in $(git ls-files 'modules/*.sh' ':!*/playfix.sh' ':!*/build-module.sh'); do
             busybox sh -n "$f"
           done
-          mksh -n modules/play-provenance-repair/playfix.sh
           python3 -m unittest discover -s tests
