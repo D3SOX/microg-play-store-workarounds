@@ -1,7 +1,7 @@
 id=omk_keybox_updater
 name=OhMyKeymint Keybox Updater
-version=1.3
-versionCode=4
+version=1.3.1
+versionCode=5
 author=D3SOX (AI-Assisted)
-description=Action button: downloads the newest public keybox, checks expiry, revocation, and Google's attestation roots, and installs it into OhMyKeymint, then sets its patch levels to the Play Integrity Fork profile's. Notifies you before and when the keybox or Play Integrity Fork profile expires, if the keybox is revoked, or if patch levels mismatch.
+description=Action installs the newest valid public keybox into OhMyKeymint and matches its patch levels to the Play Integrity Fork profile. Notifies you when one of them needs an update.
 updateJson=https://raw.githubusercontent.com/D3SOX/microg-play-store-workarounds/update/omk_keybox_updater.json

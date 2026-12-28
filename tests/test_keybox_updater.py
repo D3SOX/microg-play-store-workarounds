@@ -1,8 +1,10 @@
 import base64
 import codecs
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -36,7 +38,7 @@ class Certs:
         der = subprocess.run(['openssl', 'x509', '-in', 'root.pem', '-outform', 'DER'], cwd=self.dir,
                              check=True, capture_output=True).stdout
         self.root_pem = (self.dir / 'root.pem').read_text()
-        self.root_sha256 = __import__('hashlib').sha256(der).hexdigest()
+        self.root_sha256 = hashlib.sha256(der).hexdigest()
 
     def leaf(self, days, serial):
         self.n += 1
@@ -103,36 +105,22 @@ class KeyboxUpdaterTests(unittest.TestCase):
         moddir.mkdir()
         self.prop = moddir / 'module.prop'
         self.prop.write_text(f'id=omk_keybox_updater\ndescription={DESCRIPTION}\n')
-        for name in ('certinfo.awk', 'keybox.awk', 'common.sh'):
-            (moddir / name).write_text((MODULE / name).read_text())
-        script = (MODULE / 'update.sh').read_text()
-        for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
-                         ('/data/misc/keystore/omk', self.omk),
-                         ('/data/adb/omk_keybox_updater', self.root / 'state'),
-                         ('WAIT_SECONDS=15', 'WAIT_SECONDS=3')):
-            script = script.replace(old, str(new))
-        script = __import__('re').sub(r'GOOGLE_ROOTS="[^"]*"', f'GOOGLE_ROOTS="{self.certs.root_sha256}"', script)
-        self.script = moddir / 'update.sh'
-        self.script.write_text(script)
-        patchlevels = (MODULE / 'patchlevels.sh').read_text()
-        for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
-                         ('/data/adb/modules/playintegrityfix', self.root / 'pif_module'),
-                         ('/data/misc/keystore/omk', self.omk),
-                         ('/data/adb/omk_keybox_updater', self.root / 'state'),
-                         ('WAIT_SECONDS=15', 'WAIT_SECONDS=3')):
-            patchlevels = patchlevels.replace(old, str(new))
-        self.patchlevels = moddir / 'patchlevels.sh'
-        self.patchlevels.write_text(patchlevels)
-        service = (MODULE / 'service.sh').read_text()
         self.pif_module = self.root / 'pif_module'
         self.pif_module.mkdir()
-        for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
-                         ('/data/adb/modules/playintegrityfix', self.pif_module),
-                         ('/data/misc/keystore/omk', self.omk),
-                         ('/data/adb/omk_keybox_updater', self.root / 'state')):
-            service = service.replace(old, str(new))
+        for name in ('certinfo.awk', 'keybox.awk', 'common.sh', 'update.sh', 'patchlevels.sh', 'service.sh'):
+            script = (MODULE / name).read_text()
+            for old, new in (('/data/adb/modules/oh_my_keymint', self.omk_module),
+                             ('/data/adb/modules/playintegrityfix', self.pif_module),
+                             ('/data/adb/modules/playintegrityfork', self.root / 'new_pif_module'),
+                             ('/data/misc/keystore/omk', self.omk),
+                             ('/data/adb/omk_keybox_updater', self.root / 'state'),
+                             ('WAIT_SECONDS=15', 'WAIT_SECONDS=3')):
+                script = script.replace(old, str(new))
+            script = re.sub(r'GOOGLE_ROOTS="[^"]*"', f'GOOGLE_ROOTS="{self.certs.root_sha256}"', script)
+            (moddir / name).write_text(script)
+        self.script = moddir / 'update.sh'
+        self.patchlevels = moddir / 'patchlevels.sh'
         self.service = moddir / 'service.sh'
-        self.service.write_text(service)
 
         self.mock('id', 'echo 0')
         self.mock('chown', f'echo "$*" >> "{self.root / "chown.log"}"')
@@ -460,6 +448,7 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.keybox.read_text(), new)
         self.assertEqual(self.keybox.stat().st_mode & 0o777, 0o640)
+        self.assertIn(f'{os.getuid()}:{os.getgid()} ', (self.root / 'chown.log').read_text())
         self.assertEqual([p.read_text() for p in self.backups.iterdir()], [old])
         self.assertIn('u:object_r:keystore_data_file:s0', (self.root / 'chcon.log').read_text())
         self.assertIn('deleted 3 app keys', result.stdout)
@@ -522,7 +511,11 @@ echo "$n" > "{self.root / 'sleeps'}"
 
     def test_rejects_invalid_candidates(self):
         other = Certs(self.root)
-        for xml, reason in ((self.certs.keybox(20, private=False), 'no private key'),
+        rsa = self.certs.key(20, '0x3003', algorithm='rsa')
+        both = self.certs.keybox(20, extra=rsa)
+        for xml, reason in ((both[:both.rindex('<CertificateChain>')], 'incomplete rsa key'),
+                            (self.certs.keybox(20, algorithm='rsa'), 'no complete EC key'),
+                            (self.certs.keybox(20, private=False), 'no private key'),
                             (self.certs.keybox(20, count=3), 'lists 3 certificates but has 2'),
                             (self.certs.keybox(20, root=other.root_pem), 'Google attestation root')):
             self.serve(YURIKEY, base64.b64encode(xml.encode()))
@@ -530,15 +523,6 @@ echo "$n" > "{self.root / 'sleeps'}"
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn(reason, result.stdout)
             self.assertFalse(self.keybox.exists())
-
-    def test_rejects_truncated_keybox(self):
-        full = self.certs.keybox(20)
-        truncated = full[:full.index('<PrivateKey')]
-        self.serve(YURIKEY, base64.b64encode(truncated.encode()))
-        result = self.run_update()
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn('incomplete', result.stdout)
-        self.assertFalse(self.keybox.exists())
 
     def test_rejects_expired_candidate(self):
         self.serve(YURIKEY, base64.b64encode(self.certs.keybox(1).encode()))
@@ -594,12 +578,16 @@ echo "$n" > "{self.root / 'sleeps'}"
 
     def test_patchlevels_match_the_profile(self):
         self.omk_replies('config')
-        result = self.run_patchlevels(config=self.CONFIG)
+        self.config.write_text(self.CONFIG)
+        self.config.chmod(0o640)
+        result = self.run_patchlevels()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.config.read_text(), self.CONFIG.replace(
             'os_patchlevel = "2026-11-05"', 'os_patchlevel = "2026-12-05"').replace(
             'vendor_patchlevel = "auto"', 'vendor_patchlevel = "2026-12-05"').replace(
             '  boot_patchlevel = "auto"  # from vbmeta', 'boot_patchlevel = "2026-12-05"'))
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o640)
+        self.assertIn(f'{os.getuid()}:{os.getgid()} ', (self.root / 'chown.log').read_text())
         self.assertIn('os_patchlevel: "2026-11-05" -> "2026-12-05"', result.stdout)
         self.assertIn('OhMyKeymint uses the profile\'s patch level 2026-12-05', result.stdout)
         self.assertEqual([p.read_text() for p in self.backups.glob('config-*.toml')], [self.CONFIG])
@@ -663,6 +651,18 @@ echo "$n" > "{self.root / 'sleeps'}"
         result = self.run_update()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('not installed or not enabled', result.stdout)
+        result = self.run_patchlevels(config=self.CONFIG)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('not installed or not enabled', result.stdout)
+
+    def test_knows_the_new_module_id_of_play_integrity_fork(self):
+        new = self.root / 'new_pif_module'
+        new.mkdir()
+        (new / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-12-05\n')
+        (self.pif_module / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-01-05\n')
+        self.omk_replies('config')
+        result = self.run_patchlevels(pif_patch=None, config=self.CONFIG)
+        self.assertIn("the profile's patch level 2026-12-05", result.stdout)
 
 
 if __name__ == '__main__':

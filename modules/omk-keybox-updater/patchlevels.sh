@@ -10,8 +10,6 @@ OMK_MODULE="/data/adb/modules/oh_my_keymint"
 OMK_DIR="/data/misc/keystore/omk"
 OMK_CONFIG="$OMK_DIR/config.toml"
 OMK_LOG="$OMK_DIR/logs/keymint.log"
-PIF_MODULE="/data/adb/modules/playintegrityfix"
-PIF_PROFILE="$PIF_MODULE/custom.pif.prop"
 STATE="/data/adb/omk_keybox_updater"
 BACKUPS="$STATE/backups"
 KEEP_BACKUPS=5
@@ -65,8 +63,7 @@ place() {
 }
 
 [ "$(id -u)" = 0 ] || fail "Run this as root."
-# update.sh already says when OhMyKeymint is missing.
-enabled "$OMK_MODULE" || exit 0
+enabled "$OMK_MODULE" || fail "OhMyKeymint is not installed or not enabled."
 say "- Checking OhMyKeymint's patch levels"
 if ! enabled "$PIF_MODULE"; then
     say "  Play Integrity Fork is not enabled. Nothing changed."

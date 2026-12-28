@@ -1,11 +1,12 @@
 #!/system/bin/sh
 
-# Posts a notification when OhMyKeymint's keybox has expired or Google has
-# revoked it, and when the Play Integrity Fork profile is about to expire, and
-# shows the results in the module description. Downloads Google's revocation
-# list once a day and changes nothing.
+# Posts a notification when OhMyKeymint's keybox or the Play Integrity Fork
+# profile is about to expire or has expired, when Google has revoked the keybox,
+# and when OhMyKeymint's patch levels differ from the profile's. Shows the
+# results in the module description. Downloads Google's revocation list once a
+# day and changes nothing.
 #   service.sh           check after boot and then every few minutes
-#   service.sh --status  update the description once (update.sh runs this)
+#   service.sh --status  update the description once (update.sh and patchlevels.sh run this)
 
 MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
@@ -15,8 +16,6 @@ KEYBOX="/data/misc/keystore/omk/keybox.xml"
 OMK_CONFIG="/data/misc/keystore/omk/config.toml"
 STATE="/data/adb/omk_keybox_updater"
 STATUS="$STATE/status.json"
-PIF_MODULE="/data/adb/modules/playintegrityfix"
-PIF_PROFILE="$PIF_MODULE/custom.pif.prop"
 # Warn this many days before the keybox or profile expires.
 KEYBOX_WARN_DAYS=2
 PIF_WARN_DAYS=3
@@ -26,8 +25,8 @@ INTERVAL=300
 export LC_ALL=C
 umask 077
 
-# Refreshes the cached revocation list. A stale list stays correct, since
-# Google does not lift revocations, so keep it when the download fails.
+# Refreshes the cached revocation list. A stale list can miss new revocations,
+# but is better than none, so keep it when the download fails.
 refresh() {
     command -v curl > /dev/null && mkdir -p "$STATE" && chmod 700 "$STATE" || return 1
     if fetch "$STATUS_URL" "$STATUS.tmp.$$" && grep -q '"entries"' "$STATUS.tmp.$$"; then
@@ -92,14 +91,16 @@ profile_state() {
 }
 
 # Prints "<pif_patch>" when Play Integrity Fork sets an active security patch
-# and OhMyKeymint's boot, OS, or vendor patch level is known and differs.
+# and OhMyKeymint's boot, OS, or vendor patch level differs.
 patch_mismatch() {
     [ -f "$PIF_PROFILE" ] && [ -f "$OMK_CONFIG" ] || return 0
     pif_patch=$(profile_patch)
     [ -n "$pif_patch" ] || return 0
     for key in boot_patchlevel os_patchlevel vendor_patchlevel; do
         val=$(omk_patch "$key")
-        if [ -n "$val" ] && [ "$val" != "$pif_patch" ]; then
+        # Only the boot image's own patch level is unknown.
+        [ -n "$val" ] || [ "$key" != boot_patchlevel ] || continue
+        if [ "$val" != "$pif_patch" ]; then
             echo "$pif_patch"
             return 0
         fi
