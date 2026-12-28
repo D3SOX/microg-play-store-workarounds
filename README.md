@@ -188,17 +188,19 @@ cd modules/playstore-base
 
 On Windows, see [Build on Windows](modules/playstore-base/README.md#build-on-windows).
 
-Flash `playstore_base.zip` in your root manager. The installer prints that the ROM has FakeStore. Reboot. Then install the same Play Store APK as an update, and reboot again before you open the Play Store:
+Flash `playstore_base.zip` in your root manager. The installer prints that the ROM has FakeStore. Reboot.
+
+If the old FakeStore update is still installed after the reboot, remove it. On LineageOS for microG, Android removed it by itself.
+
+```bash
+adb shell "su -c 'pm uninstall-system-updates com.android.vending'"
+```
+
+Then install the same Play Store APK as an update, and reboot again before you open the Play Store:
 
 ```bash
 adb install -r PlayStore.apk
 adb reboot
-```
-
-If the old FakeStore update is still installed after the first reboot, remove it before you install the Play Store update. On LineageOS for microG, Android removed it by itself.
-
-```bash
-adb shell "su -c 'pm uninstall-system-updates com.android.vending'"
 ```
 
 Open the Play Store and sign in.
