@@ -1,6 +1,6 @@
 # microG Play Store workarounds
 
-A tested setup for passing Play Integrity on Android 13+ with microG as the Play Services implementation. It works on ROMs that ship microG, such as LineageOS for microG, and on ROMs where you install microG yourself, such as official LineageOS. The reference device passes `MEETS_STRONG_INTEGRITY`. This repository has the guide and four root modules for the Play Store side of the setup.
+A tested setup for passing Play Integrity on Android 13+ with microG as the Play Services implementation. It works on ROMs that ship microG, such as LineageOS for microG, and on ROMs where you install microG yourself, such as official LineageOS. The reference device passes `MEETS_STRONG_INTEGRITY`. This repository has the guide and four root modules.
 
 > [!IMPORTANT]
 > Play Integrity verdicts come from Google's servers. Google changes attestation rules and revokes keys over time, so this setup can stop working, and it may behave differently on another ROM or device.
@@ -11,12 +11,12 @@ A tested setup for passing Play Integrity on Android 13+ with microG as the Play
 |---|---|---|
 | [`playstore-base`](modules/playstore-base/README.md) | Makes the real Google Play Store the privileged system app, in place of microG's FakeStore if the ROM has it. Optionally makes a user-installed microG GmsCore a privileged app too. Its Action button checks the whole setup. | Yes |
 | [`playstore-xray-privacy-filter`](modules/playstore-xray-privacy-filter/README.md) | Blocks the Play Store's downloads and most of its traffic, but keeps Play Integrity working. | Optional |
-| [`play-provenance-repair`](modules/play-provenance-repair/README.md) | Fixes owned apps that still say they were not installed from Google Play. | Optional |
+| [`play-provenance-repair`](modules/play-provenance-repair/README.md) | Fixes owned apps that still say they were not installed from Google Play. Needs Android 14 or later. | Optional |
 | [`omk-keybox-updater`](modules/omk-keybox-updater/README.md) | Installs the newest valid public keybox into OhMyKeymint and sets OhMyKeymint's patch levels to the Play Integrity Fork profile's when you tap its Action button. It notifies you before or when the keybox or Play Integrity Fork profile expires, if the keybox is revoked, or if patch levels mismatch. | Optional |
 
 Each [release](https://github.com/D3SOX/microg-play-store-workarounds/releases) has all four modules as ready-to-flash ZIPs. Your root manager shows when a newer release is available, lists what changed in that module, and can install it. To check that a ZIP was built by this repository's release workflow from the tagged source, run `gh attestation verify ZIP -R D3SOX/microg-play-store-workarounds` with the [GitHub CLI](https://cli.github.com/). Google's Play Store APK is proprietary, so this repository does not include it. The `playstore-base` ZIP copies the Play Store you installed. On a ROM that ships FakeStore, you build `playstore-base` with your own APK instead.
 
-These modules handle the Play Store. The device verdicts come from the root, Zygisk, and attestation modules in steps 2 and 3.
+These modules are not enough on their own. The device verdicts also need the root, Zygisk, and attestation modules in steps 2 and 3.
 
 ## Supported setups
 
@@ -158,7 +158,7 @@ The reference device also turns on **Spoof /proc/cmdline or /proc/bootconfig**, 
 
 On Android 13+, `MEETS_DEVICE_INTEGRITY` needs three things:
 
-1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Run its `autopif4.sh --strong --match` to generate a current profile for your device in `custom.pif.prop`. The tested profile is for a Pixel 6a, not the reference Pixel 8 Pro, from the Canary build of 2026-12-15 (`ZP11.261120.006`, patch level `2026-12-05`). It set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2027-01-26 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before. If the device-matched profile returns only `MEETS_BASIC_INTEGRITY`, see [Only `MEETS_BASIC_INTEGRITY`](#only-meets_basic_integrity).
+1. [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) with an active profile. Installing the module does not configure it. Install the keystore module from item 2 before you generate a profile, because `autopif4.sh` comments out `ro.build.version.security_patch` when it finds none. Then run its `autopif4.sh --strong --match` to generate a current profile for your device in `custom.pif.prop`. The tested profile is for a Pixel 6a, not the reference Pixel 8 Pro, from the Canary build of 2026-12-15 (`ZP11.261120.006`, patch level `2026-12-05`). It set `spoofProvider=0` and `spoofVendingSdk=0` and had its `ro.build.version.security_patch` line uncommented. Each profile records an estimated expiry date (2027-01-26 for the tested one). Generate a new one after that date. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#notifications) notifies you three days before. If the device-matched profile returns only `MEETS_BASIC_INTEGRITY`, see [Only `MEETS_BASIC_INTEGRITY`](#only-meets_basic_integrity).
 2. A keystore module. The reference device uses [OhMyKeymint](https://github.com/qwq233/OhMyKeymint) [1.3.0-7742865](https://github.com/qwq233/OhMyKeymint/releases/tag/1.3.0-7742865). Follow its [configuration guide](https://github.com/qwq233/OhMyKeymint/blob/master/docs/CONFIGURATION.md), then check two settings:
    - `/data/misc/keystore/omk/injector.toml` must target `com.google.android.gms`, `com.google.android.gsf`, and `com.android.vending`.
    - `os_patchlevel`, `vendor_patchlevel`, and `boot_patchlevel` in `/data/misc/keystore/omk/config.toml` must match the patch level of your Play Integrity Fork profile (`2026-12-05` in the tested profile). Without the profile and matching patch levels, OhMyKeymint returned only `MEETS_BASIC_INTEGRITY`. [`omk-keybox-updater`](modules/omk-keybox-updater/README.md#patch-levels) sets them for you with `su -c 'sh /data/adb/modules/omk_keybox_updater/patchlevels.sh'`. Its Action button does this too, after it checks for a newer keybox.
@@ -215,7 +215,7 @@ Open the Play Store and sign in.
 
 #### On a ROM with FakeStore
 
-Android does not install the Play Store over FakeStore, because they have different signing keys, so build the module with your APK. The ROM ships GmsCore, so the build needs no GmsCore APK:
+Android does not install the Play Store over FakeStore, because they have different signing keys, so build the module with your APK. The ROM ships GmsCore, so the build needs no GmsCore APK. It needs `bash` and `zip`. Run it in a clone of this repository, or in the extracted `playstore_base_module_source.zip` from the [latest release](https://github.com/D3SOX/microg-play-store-workarounds/releases/latest), where you skip the `cd`:
 
 ```bash
 cd modules/playstore-base
@@ -307,7 +307,7 @@ This is an attestation, root-hiding, or GmsCore problem, not a Play Store proble
 - GmsCore runs as a privileged app, as described in [step 4](#4-install-playstore-base),
 - microG's **Block hardware attestation** option is off,
 - Play Integrity Fork has an active profile,
-- the keystore module targets `com.google.android.gms` and `com.android.vending`, and its patch levels match the Play Integrity Fork profile,
+- the keystore module targets `com.google.android.gms`, `com.google.android.gsf`, and `com.android.vending`, and its patch levels match the Play Integrity Fork profile,
 - only one keystore module is enabled.
 
 A valid, unrevoked keybox does not prove that Google accepts it, and a BASIC-only verdict does not prove the keybox is the problem. Before you replace the key, try other configurations with the same key. In November 2026, Tricky Store OSS with `Yurikey68` returned only BASIC. OhMyKeymint with the same keybox and a current Play Integrity Fork profile passed all three verdicts. Tricky Store OSS was not retested with that profile.
@@ -316,7 +316,7 @@ The device fingerprint in `custom.pif.prop` can also be the culprit even when th
 
 Two caveats with Play Integrity Fork's **Action** button (`autopif4.sh`):
 
-- `action.sh` passes `--match` unless `/data/adb/modules/playintegrityfix/skipmatchdevice` exists, so tapping Action overwrites a custom device profile back to your own device. It also runs `killpi.sh` to restart DroidGuard and the Play Store, which clears cached state and can expose a server-side fingerprint rejection right after you tap it.
+- `action.sh` passes `--match` unless `skipmatchdevice` exists in its module folder, which is `/data/adb/modules/playintegrityfix` up to v19 and `/data/adb/modules/playintegrityfork` in later versions, so tapping Action overwrites a custom device profile back to your own device. It also runs `killpi.sh` to restart DroidGuard and the Play Store, which clears cached state and can expose a server-side fingerprint rejection right after you tap it.
 - `autopif4.sh` builds its device list from the newest Android preview page on `developer.android.com`. Once Android 18 dropped Pixel 6a (`bluejay`) from that list, `autopif4.sh` stopped picking `bluejay_beta` even without `--match`, even though `bluejay_beta` still had `canary-202611` builds in Android Flash Tool. If you need a device that `autopif4.sh` no longer lists, update `custom.pif.prop` manually using the current Canary build for that device instead of tapping Action. Then run `su -c 'sh /data/adb/modules/omk_keybox_updater/patchlevels.sh'` to set OhMyKeymint's patch levels to match.
 
 ### Boot loop after installing `playstore-base`
