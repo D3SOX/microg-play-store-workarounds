@@ -283,7 +283,9 @@ disable_download_service() {
     done
 }
 
-disable_download_service
+# A pause that already started needs both settings. Its end removes the
+# exemption, and the watchdog then disables DownloadService.
+[ -f "$PAUSED" ] || disable_download_service
 
 # DownloadService is disabled, so the Play Store needs no device-idle
 # exemption. playstore_base skips adding it while this module is enabled; this
@@ -294,7 +296,9 @@ while [ "$I" -lt 180 ] && [ "$(getprop sys.boot_completed)" != "1" ]; do
     sleep 1
 done
 
-if [ "$(getprop sys.boot_completed)" = "1" ]; then
+if [ "$(getprop sys.boot_completed)" != "1" ]; then
+    log "WARNING boot completion not observed; device-idle whitelist unchanged"
+elif [ ! -f "$PAUSED" ]; then
     dumpsys deviceidle whitelist -com.android.vending >/dev/null 2>&1
 
     if [ "$(dumpsys deviceidle whitelist =com.android.vending 2>/dev/null)" = "false" ]; then
@@ -302,8 +306,6 @@ if [ "$(getprop sys.boot_completed)" = "1" ]; then
     else
         log "WARNING could not confirm Play Store device-idle whitelist removal"
     fi
-else
-    log "WARNING boot completion not observed; device-idle whitelist unchanged"
 fi
 
 # Turn the filter back on when a pause from the Action button (toggle.sh) ends.

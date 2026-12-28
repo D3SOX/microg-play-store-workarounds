@@ -588,12 +588,17 @@ esac''')
         self.run_script('service.sh')
         self.assertTrue(self.paused.exists())
         self.assertNotIn('resumed', self.bootlog())
+        # The start does not take the download settings from a pause.
+        self.assertFalse((self.root / 'pm.log').exists())
+        self.assertFalse((self.root / 'dumpsys.log').exists())
 
         self.paused.write_text(f'{uptime() - 1}\n')
         (self.root / 'watch').unlink()
         self.run_script('service.sh')
         self.assertFalse(self.paused.exists())
         self.assertIn('resumed', self.bootlog())
+        self.assertIn('disable --user 0 ', (self.root / 'pm.log').read_text())
+        self.assertIn('whitelist -com.android.vending', (self.root / 'dumpsys.log').read_text())
 
     def test_watchdog_disables_download_service_for_user_created_after_boot(self):
         users = self.root / 'users'
