@@ -1,8 +1,8 @@
 #!/system/bin/sh
 
-XRAY_VERSION="v26.11.9"
+XRAY_VERSION="v26.12.22"
 XRAY_URL="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-android-arm64-v8a.zip"
-XRAY_ZIP_SHA256="edcefc25b9b3195b11e18624c8269a969d6aabc39c6298a9a5ab29de15d46f3b"
+XRAY_ZIP_SHA256="ba5dd0993cb79f43f061cdc786d1b01bd7476782696d787b4e43388daf129373"
 
 [ "$ARCH" = arm64 ] || abort "! This module supports only ARM64 devices."
 
