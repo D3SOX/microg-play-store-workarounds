@@ -6,9 +6,11 @@ STATE="/data/adb/playstore_xray_privacy_filter"
 BOOTLOG="$STATE/boot.log"
 XRAY="$MODDIR/bin/xray"
 
-# /dev is tmpfs, so these files cannot survive a reboot. The PID file cannot
-# point at a recycled PID, and a reboot always ends a pause.
+# /dev is tmpfs, so these files do not survive a reboot, which always ends a
+# pause.
 PIDFILE="/dev/playstore_xray_privacy_filter.xray.pid"
+# The PID of the service.sh that watches the filter.
+WATCHDOG="/dev/playstore_xray_privacy_filter.watchdog.pid"
 # Holds the resume time in seconds since boot, which clock changes cannot move.
 PAUSED="/dev/playstore_xray_privacy_filter.paused"
 LOCK="/dev/playstore_xray_privacy_filter.lock"

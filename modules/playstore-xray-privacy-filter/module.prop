@@ -1,7 +1,7 @@
 id=playstore_xray_privacy_filter
 name=Play Store Xray Privacy Filter
-version=1.9
-versionCode=10
+version=1.10
+versionCode=11
 author=D3SOX (AI-Assisted)
-description=Root-only per-UID default-deny network filter for Google Play Store while preserving the tested Play Integrity path. No Android VPN required. Action pauses it for 10 minutes so the Play Store can install apps.
+description=Blocks the Play Store's downloads and most of its traffic, but keeps Play Integrity working. Action pauses it for 10 minutes so you can install apps.
 updateJson=https://raw.githubusercontent.com/D3SOX/microg-play-store-workarounds/update/playstore_xray_privacy_filter.json

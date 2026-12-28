@@ -2,7 +2,7 @@
 
 # Pauses the filter so the Play Store can download apps, or turns it back on.
 #   toggle.sh          pause, or resume if paused
-#   toggle.sh resume   resume if the pause has ended (service.sh checks this)
+#   toggle.sh resume   resume if the pause has ended (service.sh runs this)
 
 MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
@@ -51,6 +51,8 @@ pause() {
 resume() {
     FAILED=0
     for SPEC in $TABLES; do
+        # Something else may have deleted the chain. service.sh refills it.
+        "${SPEC%:*}" -w -t "${SPEC#*:}" -N "$CHAIN" 2>/dev/null
         "${SPEC%:*}" -w -t "${SPEC#*:}" -C OUTPUT -j "$CHAIN" 2>/dev/null ||
             "${SPEC%:*}" -w -t "${SPEC#*:}" -I OUTPUT 1 -j "$CHAIN" || FAILED=1
     done
@@ -61,7 +63,8 @@ resume() {
     fi
     rm -f "$PAUSED"
     for U in $(download_users); do
-        pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1
+        pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1 ||
+            log "WARNING could not disable Play Store DownloadService of user $U"
     done
     dumpsys deviceidle whitelist -com.android.vending >/dev/null 2>&1
     log "resumed"

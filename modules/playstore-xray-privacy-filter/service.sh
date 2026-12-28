@@ -40,28 +40,24 @@ add_rule() {
 }
 
 add_uid_rules() {
-    # Default-deny: the UID may only reach the local Xray listeners. The filter
+    # Default-deny: the UID may only reach the local Xray listener. The filter
     # table sees packets after the nat REDIRECT below, so redirected traffic
     # passes, while all other traffic, including any IPv6 or UDP, is rejected.
     # If Xray is not running, the redirected traffic fails too.
-    # The exceptions go to the top, so a retry still puts them before REJECT.
+    # The exception goes to the top, so a retry still puts it before REJECT.
     add_rule iptables filter -I -m owner --uid-owner "$1" \
         -p tcp -d 127.0.0.1 --dport 12345 -j RETURN
-    add_rule iptables filter -I -m owner --uid-owner "$1" \
-        -p udp -d 127.0.0.1 --dport 10853 -j RETURN
     add_rule iptables filter -A -m owner --uid-owner "$1" -j REJECT
     add_rule ip6tables filter -A -m owner --uid-owner "$1" -j REJECT
 
-    # IPv4 TCP and plain DNS -> Xray.
+    # IPv4 TCP -> Xray.
     add_rule iptables nat -A -m owner --uid-owner "$1" \
         -p tcp -j REDIRECT --to-ports 12345
-    add_rule iptables nat -A -m owner --uid-owner "$1" \
-        -p udp --dport 53 -j REDIRECT --to-ports 10853
 }
 
 # Users have one file each here, readable long before PackageManager is up.
 USERS_DIR="/data/system/users"
-# UIDs that already have rules, with spaces around each.
+# UIDs whose rules are logged, with spaces around each.
 FILTERED=" "
 
 # Prints the IDs of all Android users: the main user, work profiles, Private
@@ -80,22 +76,25 @@ user_ids() {
 
 # Adds rules for the Play Store UID of every user. A user's UID is its user ID
 # times 100000 plus the app ID, so the Play Store of a user that does not have
-# it yet is blocked as soon as it is installed. Sets INCOMPLETE to 1 while the
-# rules of a UID are incomplete.
+# it yet is blocked as soon as it is installed. The watchdog calls this again
+# for UIDs that have rules, because a plain `iptables -F` empties the chain and
+# keeps it. Sets INCOMPLETE to 1 while the rules of a UID are incomplete.
 INCOMPLETE=0
 filter_app_id() {
     INCOMPLETE=0
     for U in $(user_ids); do
         TARGET=$((U * 100000 + $1))
-        case "$FILTERED" in *" $TARGET "*) continue ;; esac
-        # Remember the UID only once all its rules are in, so the watchdog
-        # retries the rest.
         WAS_FAILED=$FAILED
         FAILED=0
         add_uid_rules "$TARGET"
         if [ "$FAILED" = 0 ]; then
-            FILTERED="$FILTERED$TARGET "
-            log "blocking Play Store UID=$TARGET of user $U from $2"
+            case "$FILTERED" in
+                *" $TARGET "*) ;;
+                *)
+                    FILTERED="$FILTERED$TARGET "
+                    log "blocking Play Store UID=$TARGET of user $U from $2"
+                    ;;
+            esac
         else
             log "ERROR rules for Play Store UID=$TARGET of user $U are incomplete; retrying"
             INCOMPLETE=1
@@ -127,11 +126,8 @@ rehook() {
     for SPEC in $TABLES; do
         BIN=${SPEC%:*} TABLE=${SPEC#*:}
         "$BIN" -w -t "$TABLE" -C OUTPUT -j "$CHAIN" 2>/dev/null && continue
-        if ! "$BIN" -w -t "$TABLE" -L "$CHAIN" -n >/dev/null 2>&1; then
-            # Add all rules again, as at boot.
-            "$BIN" -w -t "$TABLE" -N "$CHAIN" 2>/dev/null
-            FILTERED=" "
-        fi
+        # filter_app_id then puts the rules back.
+        "$BIN" -w -t "$TABLE" -N "$CHAIN" 2>/dev/null
         if "$BIN" -w -t "$TABLE" -I OUTPUT 1 -j "$CHAIN" 2>/dev/null; then
             log "WARNING $BIN $TABLE OUTPUT lost its jump to $CHAIN; restored it"
             REHOOK_ERRORS="$(echo "$REHOOK_ERRORS" | sed "s/ $SPEC / /")"
@@ -166,12 +162,21 @@ locked() {
     } 9>"$LOCK"
 }
 
+owns_watchdog() {
+    [ "$(cat "$WATCHDOG" 2>/dev/null)" = "$$" ]
+}
+
 start_xray() {
-    "$XRAY" run -c "$CONFIG" >/dev/null 2>&1 &
+    # Xray logs no traffic, only why it cannot start.
+    "$XRAY" run -c "$CONFIG" >>"$BOOTLOG" 2>&1 &
     XRAY_PID=$!
     echo "$XRAY_PID" > "$PIDFILE"
     log "started xray pid=$XRAY_PID"
 }
+
+# KernelSU's soft restart keeps processes and /dev, so the watchdog of an older
+# version, or of a removed module, can still run. It stops when this changes.
+echo "$$" > "$WATCHDOG"
 
 log "starting"
 
@@ -194,6 +199,8 @@ if [ -f "$PIDFILE" ]; then
         log "xray already running pid=$OLD_PID"
     else
         log "discarding stale pidfile pid=${OLD_PID:-none} exe=${OLD_EXE:-none}"
+        # The binary that a module update replaced.
+        [ "$OLD_EXE" != "$XRAY (deleted)" ] || kill "$OLD_PID"
         rm -f "$PIDFILE"
     fi
 fi
@@ -231,7 +238,10 @@ fi
 if [ -z "$APP_ID" ]; then
     log "ERROR could not resolve com.android.vending UID; no firewall rules installed"
     locked set_description "❌ Off: the Play Store was not found, see boot.log"
-    exit 1
+    until APP_ID="$(packages_list_app_id)" && [ -n "$APP_ID" ]; do
+        sleep "$WATCH_SECONDS" && owns_watchdog || exit
+    done
+    filter_app_id "$APP_ID" packages.list
 fi
 
 if [ "$FAILED" = "1" ]; then
@@ -303,7 +313,7 @@ fi
 # last, so a broken binary does not fill the log.
 DELAY="$WATCH_SECONDS"
 WAITED=0
-while sleep "$WATCH_SECONDS"; do
+while sleep "$WATCH_SECONDS" && owns_watchdog; do
     [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
     locked rehook
     # Block the Play Store of users created since boot, and follow a new app ID.

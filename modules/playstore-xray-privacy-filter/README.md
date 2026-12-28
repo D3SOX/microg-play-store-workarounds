@@ -17,10 +17,9 @@ It filters the Play Store of every Android user, including work profiles, Privat
 At the start of `service.sh`, before Xray starts and before the Play Store can run, the module reads the Play Store's app ID from `/data/system/packages.list` and the Android users from `/data/system/users`. Each user's Play Store has its own UID, the user ID times 100000 plus the app ID. For example, the Play Store of Private space (user 10) has UID `1010231` when the app ID is `10231`. The module adds rules for the UID of every user to its own `playstore_xray` chains at the top of `OUTPUT`, also for users that do not have the Play Store yet:
 
 - IPv4 TCP goes to the local Xray listener on `127.0.0.1:12345`.
-- DNS (UDP port 53) goes to the local Xray DNS listener on `127.0.0.1:10853`.
-- Everything else is rejected, including QUIC and other UDP, ICMP, and all IPv6.
+- Everything else is rejected, including UDP (such as QUIC), ICMP, and all IPv6.
 
-Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. Every 30 seconds, it adds rules for users created since boot. It also checks that `OUTPUT` still jumps to its chains, unless the filter is paused. If something else removed a jump or a chain, for example by rebuilding `OUTPUT`, the module adds it back, with all its rules, and logs a warning. Without the jumps, the Play Store would have unfiltered network access until the next reboot. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
+Once PackageManager is up, the module checks the app ID again and also blocks the new UIDs if it changed. If no user has the Play Store yet, it waits until you install it. Every 30 seconds, the module adds rules for users created since boot, and puts back rules, chains, and jumps from `OUTPUT` that something else removed, for example another firewall app that runs `iptables -F`. While the filter is paused, it leaves the jumps out. The Play Store can reach the network unfiltered until the module notices, which takes up to 30 seconds. If Xray fails to start, the Play Store has no network access at all. The module checks every 30 seconds that Xray still runs and restarts it if it exited. When a restarted Xray exits again, the module doubles the wait before the next restart, up to one hour.
 
 Xray lets TLS connections through to this host and drops all other Play Store TCP traffic:
 
@@ -30,13 +29,12 @@ play-fe.googleapis.com
 
 ```text
 com.android.vending (all users)
-    IPv6, ICMP, UDP except 53  ->  REJECT
-    UDP 53                     ->  Xray DNS :10853
-    TCP                        ->  Xray :12345
-                                     allowed host above   ->  DIRECT
-                                     everything else      ->  BLACKHOLE
+    IPv6, ICMP, UDP  ->  REJECT
+    TCP              ->  Xray :12345
+                           allowed host above   ->  DIRECT
+                           everything else      ->  BLACKHOLE
 
-all other apps                 ->  normal networking
+all other apps       ->  normal networking
 ```
 
 These Store and CDN hosts stayed blocked in testing:
@@ -64,7 +62,7 @@ The allowlist comes from observed traffic. Google may need other hosts in the fu
 
 ## Install
 
-Flash the ZIP in your root manager, then reboot. The installer needs network access. It downloads the pinned [Xray-core](#xray-core) release and checks its SHA-256. If the download or check fails, the installation stops and any installed version stays in place. Upgrades replace the installed Xray binary.
+Flash the ZIP in your root manager, then reboot. Every installation and update needs a full reboot, not the soft restart that KernelSU offers. The installer needs network access. It downloads the pinned [Xray-core](#xray-core) release and checks its SHA-256. If the download or check fails, the installation stops and any installed version stays in place. Upgrades replace the installed Xray binary.
 
 ## Pause to install apps
 
@@ -85,7 +83,7 @@ The module shows its state in brackets at the start of its description in the ro
 | `⚠️ Some firewall rules are missing, see boot.log` | A firewall command failed. The module tries again every 30 seconds. |
 | `❌ Xray is not running, so the Play Store has no network` | The module restarts Xray. See [Troubleshooting](#troubleshooting). |
 | `❌ Off: firewall rules are missing, see boot.log` | `OUTPUT` does not jump to the module's chains, and the module could not add the jumps back. |
-| `❌ Off: the Play Store was not found, see boot.log` | The module found no Play Store UID and installed no rules. |
+| `❌ Off: the Play Store was not found, see boot.log` | The module found no Play Store. It installs the rules within 30 seconds after you install the Play Store. |
 
 While the module is disabled, the description keeps its last status.
 
@@ -97,11 +95,11 @@ Run these commands on the phone, in a terminal app or after `adb shell`. After a
 su -c 'cat /data/adb/playstore_xray_privacy_filter/boot.log'
 ```
 
-Check Xray and its listeners:
+Check Xray and its listener:
 
 ```sh
 su -c 'ps -A | grep xray'
-su -c 'ss -lntup | grep -E "12345|10853"'
+su -c 'ss -lntup | grep 12345'
 ```
 
 Check the firewall rules. The packet counters show traffic going to Xray and getting rejected:
@@ -132,10 +130,10 @@ These boot log messages point to a problem:
 
 | Message | Meaning |
 |---|---|
-| `xray did not listen on 127.0.0.1:12345; Play Store traffic stays blocked` | Xray did not start, so the Play Store has no network access and Integrity checks fail. Reinstall the module to restore the Xray binary. |
-| `xray pid=... is not running; restarting` | Xray exited, and the module started it again. If this repeats, reinstall the module to restore the Xray binary. |
+| `xray did not listen on 127.0.0.1:12345; Play Store traffic stays blocked` | Xray did not start, so the Play Store has no network access and Integrity checks fail. Xray's own message in the log says why. If the binary is damaged, reinstall the module. |
+| `xray pid=... is not running; restarting` | Xray exited, and the module started it again. If this repeats, check Xray's own message in the log. If the binary is damaged, reinstall the module. |
 | `ERROR failed: ...` and `filtering is incomplete` | A firewall command failed, and some Play Store traffic may not be filtered. The log shows the failing command. |
-| `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store. |
+| `could not resolve com.android.vending UID; no firewall rules installed` | The module found no Play Store. It checks again every 30 seconds. |
 | `could not query Play Store DownloadService of user ...` | The module could not tell whether `DownloadService` is enabled for that user and left it unchanged. |
 | `could not turn the filter back on` | A pause ended, but a firewall command failed, so filtering may be incomplete. The module tries again every 30 seconds. Reboot to restore it. |
 | `... OUTPUT lost its jump to playstore_xray; restored it` | Something else removed the module's jump from `OUTPUT`, and the module added it back. If this repeats, another module or app rebuilds the firewall. |
@@ -149,7 +147,7 @@ If Integrity fails only while the module is enabled and the log shows no errors,
 
 Remove the module in your root manager and reboot. The uninstall script removes the `playstore_xray` chains and stops only the Xray process this module started. If the module disabled `DownloadService`, the script re-enables it for each user once boot completes and then deletes `/data/adb/playstore_xray_privacy_filter`. If re-enabling fails, that directory stays.
 
-If downloads still fail after you uninstall the module, re-enable the service yourself. For another user, replace `0` with its ID:
+If downloads still fail after you uninstall the module, or if you only turned it off in the root manager, re-enable the service yourself. For another user, replace `0` with its ID:
 
 ```sh
 su -c 'pm enable --user 0 com.android.vending/com.google.android.finsky.downloadservice.DownloadService'
@@ -158,6 +156,7 @@ su -c 'pm enable --user 0 com.android.vending/com.google.android.finsky.download
 ## Limits
 
 - Allowed connections leave the device from the Xray process, which runs as root, not from the Play Store's UID. Per-app VPN and firewall rules for the Play Store do not apply to them. Rules for root traffic do.
+- DNS lookups are not filtered. Android's resolver makes them for the Play Store, so your DNS server still sees every host the Play Store looks up.
 - Xray routes by the TLS server name (SNI). If Google turns on Encrypted Client Hello (ECH) for these hosts, Xray can no longer see the name, and this design stops working.
 - The shipped Xray config turns off access and error logs, so the device keeps no record of Play Store traffic. The module writes only its short boot log.
 
