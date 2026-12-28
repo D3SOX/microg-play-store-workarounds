@@ -54,13 +54,14 @@ hooked() {
 
 # Puts $1 in brackets before the module description, which root managers show.
 # awk replaces the previous brackets: dash and BusyBox ash garble some UTF-8
-# bytes in ${var#pattern}.
+# bytes in ${var#pattern}. No [] in the patterns: the root managers' x86_64
+# BusyBox crashes when it compares one with an emoji.
 set_description() {
     prop="$MODDIR/module.prop"
     [ -f "$prop" ] || return 0
     if ! awk -v status="$1" '/^description=/ {
             d = substr($0, 13)
-            sub(/^\[[^]]*\] /, "", d)
+            if (substr(d, 1, 1) == "[") d = substr(d, index(d, "] ") + 2)
             $0 = "description=[" status "] " d
         } { print }' "$prop" > "$prop.$$"; then
         rm -f "$prop.$$"

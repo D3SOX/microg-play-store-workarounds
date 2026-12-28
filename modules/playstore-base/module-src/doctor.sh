@@ -41,11 +41,16 @@ enabled() {
 }
 
 # Reports the status that a module shows in brackets before its description.
-# sed turns the leading emoji into a word, because dash garbles some UTF-8
-# bytes that it reads from a command substitution.
+# awk turns the leading emoji into a word, because dash garbles some UTF-8
+# bytes that it reads from a command substitution. No [] in the patterns: the
+# root managers' x86_64 BusyBox crashes when it compares one with an emoji.
 report_status() {
-    line=$(sed -n -e 's/^description=\[❌ \([^]]*\)\].*/fail \1/p' -e 's/^description=\[⚠️ \([^]]*\)\].*/warn \1/p' \
-        -e 's/^description=\[[^] ]* \([^]]*\)\].*/ok \1/p' "$MODULES/$1/module.prop" 2>/dev/null)
+    line=$(awk 'index($0, "description=[") == 1 {
+            status = substr($0, 14, index($0, "] ") - 14)
+            space = index(status, " ")
+            icon = substr(status, 1, space - 1)
+            print (icon == "❌" ? "fail" : icon == "⚠️" ? "warn" : "ok") substr(status, space)
+        }' "$MODULES/$1/module.prop" 2>/dev/null)
     [ -n "$line" ] || return 1
     "${line%% *}" "$2${line#* }"
 }
