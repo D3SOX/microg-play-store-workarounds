@@ -54,7 +54,7 @@ body:
       placeholder: |
         Pixel 8 Pro, LineageOS 24 (Android 17), microG 0.3.18, Play Store 54.1.11-34
         KernelSU Next 3.4.2, NeoZygisk 2.4, Play Integrity Fork v19, OhMyKeymint 1.3.0
-        playstore-base 1.6.1, omk-keybox-updater 1.3
+        playstore-base 1.6.2, omk-keybox-updater 1.3.1
     validations:
       required: true
   - type: textarea
