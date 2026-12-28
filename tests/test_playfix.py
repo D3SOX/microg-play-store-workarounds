@@ -1,36 +1,46 @@
 import os
 from pathlib import Path
 import subprocess
-import tempfile
-import unittest
 
-from shells import command, path
-
-
-def terminal(script, *args):
-    """A root terminal and the WebUI run playfix.sh in Android's shell."""
-    return command(script, *args, kind='terminal', host=('bash',))
-
+from shells import ScriptTestCase, command, path
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'modules/play-provenance-repair/playfix.sh'
 
 
-class LargePackageDumpTests(unittest.TestCase):
+class PlayfixTests(ScriptTestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        super().setUp()
+        # Redirect device-only paths into a sandbox; keep the actual repair flow.
+        self.script = self.root / 'playfix.sh'
+        self.script.write_text(SCRIPT.read_text().replace('/data/user/', str(self.root / 'user') + '/')
+                               .replace('/data/adb/', str(self.root / 'adb') + '/'))
         # mksh has no printf builtin, so Android runs toybox's. Bash with the
         # builtin disabled reproduces its per-argument exec limit on Linux.
         (self.root / 'bashenv').write_text('enable -n printf\n')
         self.env = dict(os.environ, BASH_ENV=str(self.root / 'bashenv'),
-                        PATH=path(self.root, kind='terminal'))
-        self.mock('pm', 'echo package:/data/app/base.apk')
-        self.mock('dumpsys', f'cat "{self.root / "dump"}"')
-        self.mock('cmd', 'echo "package:com.android.vending uid:10144"')
-        self.mock('su', 'echo Success')
+                        PATH=path(self.bin, kind='terminal'))
+        self.stage = self.root / 'stage'
+        self.stage.mkdir()
+        apkdir = self.root / 'installed'
+        apkdir.mkdir()
+        for name in ('base.apk', 'split_config.arm64_v8a.apk', 'split_config.xhdpi.apk'):
+            (apkdir / name).write_text(name)
+        self.mock('pm', '\n'.join(f'echo package:{p}' for p in apkdir.iterdir()))
+        self.mock('cmd', f'''case "$*" in
+ "package install-write 42 "*) cp "$5" "{self.stage}/$4" ;;
+ *) echo "package:com.android.vending uid:10144" ;;
+esac''')
         self.mock('am', 'case "$*" in get-started-user-state*) echo RUNNING_UNLOCKED ;; esac')
-        (self.root / 'dump').write_text(
+        self.mock('chown', f'echo "$*" >> "{self.root / "chown.log"}"')
+        self.mock('restorecon', 'exit 0')
+        self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
+case "$*" in
+ *install-create*) echo 'Success: created install session [42]' ;;
+ *install-commit*) cat "{self.root / 'after'}" > "{self.root / 'dump'}"; cat "{self.root / 'commit'}" ;;
+ *) echo Success ;;
+esac''')
+        self.mock('dumpsys', f'cat "{self.root / "dump"}"')
+        self.good_dump = (
             'x' * (256 * 1024) + '\n'
             '    versionName=1.2.3\n'
             '    versionCode=123 minSdk=28\n'
@@ -40,15 +50,16 @@ class LargePackageDumpTests(unittest.TestCase):
             '    originatingPackageName=null\n'
             '    packageSource=2\n'
             '    com.pairip.licensecheck.LicenseActivity\n')
+        (self.root / 'dump').write_text(self.good_dump)
+        (self.root / 'after').write_text(self.good_dump)
+        (self.root / 'commit').write_text('Success\n')
 
-    def mock(self, name, body):
-        path = self.root / name
-        path.write_text('#!/bin/sh\n' + body + '\n')
-        path.chmod(0o755)
+    def run_raw(self, *args):
+        return subprocess.run(command(self.script, *args, kind='terminal'),
+                              env=self.env, capture_output=True, text=True)
 
     def run_tool(self, action, *args):
-        return subprocess.run(terminal(SCRIPT, action, 'com.anthropic.claude', *args),
-                              env=self.env, capture_output=True, text=True)
+        return self.run_raw(action, 'com.anthropic.claude', *args)
 
     def test_inspect_large_dump(self):
         result = self.run_tool('inspect')
@@ -69,56 +80,13 @@ class LargePackageDumpTests(unittest.TestCase):
         self.assertIn('No in-place reinstall is needed.', result.stdout)
         self.assertNotIn('[2/4]', result.stdout)
 
-    def test_clear_efuse_reads_large_dump_before_guard(self):
-        result = self.run_tool('clear-efuse')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('No eFuse preference was found', result.stderr)
-        self.assertNotIn('Argument list too long', result.stderr)
-
-
-class RepairFlowTests(LargePackageDumpTests):
-    def setUp(self):
-        super().setUp()
-        # Redirect device-only paths into a sandbox; keep the actual repair flow.
-        self.script = self.root / 'playfix.sh'
-        self.script.write_text(SCRIPT.read_text().replace('/data/app', str(self.root / 'app'))
-                               .replace('/data/user/', str(self.root / 'user') + '/')
-                               .replace('/data/adb/', str(self.root / 'adb') + '/'))
-        self.mock('sleep', 'exit 0')
-        self.stage = self.root / 'app/vmdl42.tmp'
-        self.stage.mkdir(parents=True)
-        apkdir = self.root / 'installed'
-        apkdir.mkdir()
-        for name in ('base.apk', 'split_config.arm64_v8a.apk', 'split_config.xhdpi.apk'):
-            (apkdir / name).write_text(name)
-        self.mock('pm', '\n'.join(f'echo package:{p}' for p in apkdir.iterdir()))
-        self.mock('chown', f'echo "$*" >> "{self.root / "chown.log"}"')
-        self.mock('restorecon', 'exit 0')
-        self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
-case "$*" in
- *install-create*) echo 'Success: created install session [42]' ;;
- *install-commit*) cat "{self.root / 'after'}" > "{self.root / 'dump'}"; cat "{self.root / 'commit'}" ;;
- *) echo Success ;;
-esac''')
-        self.good_dump = (self.root / 'dump').read_text()
-        (self.root / 'after').write_text(self.good_dump)
-        (self.root / 'commit').write_text('Success\n')
-
-    def run_tool(self, action, *args):
-        return subprocess.run(terminal(self.script, action, 'com.anthropic.claude', *args),
-                              env=self.env, capture_output=True, text=True)
-
-    def run_raw(self, *args):
-        return subprocess.run(terminal(self.script, *args),
-                              env=self.env, capture_output=True, text=True)
-
     def test_repair_in_another_user_targets_that_user(self):
         self.needs_reinstall()
         self.mock('am', f'''case "$*" in get-started-user-state*) echo RUNNING_UNLOCKED ;;
  *) echo "$*" >> "{self.root / 'am.log'}" ;; esac''')
         self.mock('pm', f'''echo "$*" >> "{self.root / 'pm.log'}"
 case "$*" in *--user\\ 10*) echo package:{self.root}/installed/base.apk ;; esac''')
-        self.mock('cmd', '''case "$*" in *--user\\ 10*) echo "package:com.android.vending uid:1010144" ;;
+        self.mock('cmd', '''case "$*" in *install-write*) ;; *--user\\ 10*) echo "package:com.android.vending uid:1010144" ;;
  *) echo "package:com.android.vending uid:10144" ;; esac''')
         result = self.run_tool('repair', '10')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -228,9 +196,7 @@ esac''')
             self.assertNotIn('[2/4]', result.stdout)
 
     def test_stale_warning_requires_play_and_pairip_and_true(self):
-        prefs = self.root / 'user/0/com.anthropic.claude/shared_prefs'
-        prefs.mkdir(parents=True)
-        pref = prefs / 'license.xml'
+        prefs, pref = self.efuse_pref('')
         for play, pairip, state, error in (
             (False, True, 'true', 'both Google Play'),
             (True, False, 'true', 'not detected'),
@@ -311,6 +277,3 @@ esac''')
         self.assertEqual(pref.read_text(), '<map><boolean name="other" value="true" />'
                                            '<boolean name="eFuse" value="false" /></map>\n')
 
-
-if __name__ == '__main__':
-    unittest.main()

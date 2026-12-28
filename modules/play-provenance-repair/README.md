@@ -54,7 +54,7 @@ An app counts as repaired when both `installerPackageName` and `initiatingPackag
 ## How the repair works
 
 1. The helper first sets the installer to the Play Store, running as the Play Store's UID in that user. This equals `su <play-uid> -c 'cmd package set-installer PACKAGE com.android.vending'`. The helper looks up the UID itself.
-2. If either field is still not Google Play, the helper reinstalls the app in place as the Play Store. This happens when Android rejects step 1 because the old installer has a different signing key, and when the initiator is wrong, because step 1 does not change it. The helper creates a PackageInstaller session as the Play Store's UID with `-i com.android.vending`, stages the app's currently installed APK and splits, and commits the session.
+2. If either field is still not Google Play, the helper reinstalls the app in place as the Play Store. This happens when Android rejects step 1 because the old installer has a different signing key, and when the initiator is wrong, because step 1 does not change it. The helper creates a PackageInstaller session as the Play Store's UID with `-i com.android.vending`, writes the app's currently installed APK and splits to it, and commits the session.
 
 The reinstall keeps the app's data and downloads nothing. A plain `cmd package install -r` from the Play Store's UID does not work, because Android restricts install modes by calling UID.
 
@@ -87,8 +87,6 @@ It never runs automatically. It force-stops the app, saves a backup of the prefe
 - Another app had the Play Store as installer but `com.android.shell` as initiator, and failed its Play license check. The in-place reinstall fixed both fields, and the license check passed without data loss.
 - A third app needed the [eFuse cleanup](#stale-efuse-warning) after the repair.
 - On official LineageOS, uninstalling microG Companion left 50 apps with a `null` installer and `com.android.shell` as initiator. The repair fixed all 50 through the in-place reinstall.
-
-These did not fix any of the tested cases: unrestricted Play Store network access, changes to the device-idle whitelist, and re-enabling the Play Store's `DownloadService`. They affect Store downloads, not install sources.
 
 ## Uninstall
 
