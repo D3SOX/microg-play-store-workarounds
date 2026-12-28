@@ -18,7 +18,14 @@
     }
   ],
   "outbounds": [
-    { "tag": "block", "protocol": "blackhole" },
+    {
+      "tag": "block",
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [{ "action": "block", "delay": 0 }],
+        "redirect": "127.0.0.1:1"
+      }
+    },
     { "tag": "direct", "protocol": "freedom" }
   ],
   "routing": {
