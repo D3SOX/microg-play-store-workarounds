@@ -322,6 +322,19 @@ fi''')
         self.assertIn(f'--uid-owner {UID} -j REJECT', (self.root / 'refilled').read_text())
         self.assertEqual(len(list(self.root.glob('hook-*'))), 3)
 
+    def test_pause_cannot_end_while_a_new_chain_is_empty(self):
+        # Someone taps the Action button before the watchdog adds the first rule.
+        self.hook_by_table()
+        toggle = f'sh "{self.moddir / "toggle.sh"}"'
+        ipt = self.bin / 'iptables'
+        ipt.write_text(ipt.read_text().replace(' *" -C "*)', f''' *" -C "*)
+ [ ! -f "{self.paused}" ] || [ -s "$chain" ] || timeout 1 {toggle} >> "{self.root / 'out'}";'''))
+        (self.root / 'watch_limit').write_text('1')
+        self.on_tick(f'{toggle} >/dev/null; rm "{self.root}"/chain-*')
+        self.run_script('service.sh')
+        self.assertEqual((self.root / 'out').read_text(), '')
+        self.assertIn('-j REJECT', self.chain('iptables-filter'))
+
     def test_action_refuses_to_pause_before_the_play_store_was_found(self):
         self.hook_by_table()
         (self.root / 'packages.list').write_text('')

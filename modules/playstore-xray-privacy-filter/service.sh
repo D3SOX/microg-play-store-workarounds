@@ -118,8 +118,7 @@ package_manager_uid() {
 
 # Puts back the jumps to this module's chains that something else removed from
 # OUTPUT, and the chains themselves. Without the jumps, the Play Store would
-# have unfiltered network access until the next reboot. Hold the lock, so that
-# a pause cannot start between the check and the insert.
+# have unfiltered network access until the next reboot.
 REHOOK_ERRORS=" "
 rehook() {
     for SPEC in $TABLES; do
@@ -139,6 +138,13 @@ rehook() {
             REHOOK_ERRORS="$REHOOK_ERRORS$SPEC "
         fi
     done
+}
+
+# Puts back whatever is missing. Hold the lock, so that a pause cannot start
+# between the check and the insert, or end while a new chain is still empty.
+rebuild() {
+    rehook
+    filter_app_id "$@"
 }
 
 # Shows the status, with incomplete rules as a problem, which toggle.sh keeps.
@@ -318,15 +324,14 @@ DELAY="$WATCH_SECONDS"
 WAITED=0
 while sleep "$WATCH_SECONDS" && owns_watchdog; do
     [ ! -f "$PAUSED" ] || sh "$MODDIR/toggle.sh" resume >/dev/null
-    locked rehook
     # Block the Play Store of users created since boot, and follow a new app ID.
     # Without packages.list, use the app ID from boot, also for rebuilt chains.
     ID="$(packages_list_app_id)"
     if [ -n "$ID" ]; then
         APP_ID=$ID
-        filter_app_id "$ID" packages.list
+        locked rebuild "$ID" packages.list
     else
-        filter_app_id "$APP_ID" "the app ID from boot"
+        locked rebuild "$APP_ID" "the app ID from boot"
     fi
     [ -f "$PAUSED" ] || disable_download_service
 
