@@ -92,7 +92,7 @@ class RepairFlowTests(LargePackageDumpTests):
         for name in ('base.apk', 'split_config.arm64_v8a.apk', 'split_config.xhdpi.apk'):
             (apkdir / name).write_text(name)
         self.mock('pm', '\n'.join(f'echo package:{p}' for p in apkdir.iterdir()))
-        self.mock('chown', 'exit 0')
+        self.mock('chown', f'echo "$*" >> "{self.root / "chown.log"}"')
         self.mock('restorecon', 'exit 0')
         self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
 case "$*" in
@@ -186,6 +186,23 @@ esac''')
         self.assertIn('Install commit failed', result.stderr)
         self.assertIn('install-abandon', (self.root / 'su.log').read_text())
         self.assertNotIn('reinstallCompleted=true', result.stdout)
+
+    def test_missing_split_is_not_committed(self):
+        # The app would lose a part of itself.
+        self.needs_reinstall()
+        self.mock('pm', f'printf "package:%s\\n" "{self.root}/installed/base.apk" "{self.root}/installed/gone.apk"')
+        result = self.run_tool('repair')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('Failed to copy gone.apk', result.stderr)
+        self.assertNotIn('install-commit', (self.root / 'su.log').read_text())
+
+    def test_refuses_unsafe_names_and_the_play_store(self):
+        for pkg, error in (("x'y", 'Invalid package name'), ('com.android.vending', 'the Play Store package itself')):
+            for action in ('repair', 'clear-efuse'):
+                result = self.run_raw(action, pkg)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error, result.stderr)
+        self.assertFalse((self.root / 'su.log').exists())
 
     def test_unreadable_metadata_after_commit(self):
         self.needs_reinstall()
@@ -285,8 +302,12 @@ esac''')
 
         pref.write_text('<map><boolean name="other" value="true" />'
                         '<boolean name="eFuse" value="true" /></map>\n')
+        pref.chmod(0o660)
         result = self.run_tool('clear-efuse')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The app has to be able to read the replaced file.
+        self.assertEqual(pref.stat().st_mode & 0o777, 0o660)
+        self.assertIn(f'{os.getuid()}:{os.getgid()} ', (self.root / 'chown.log').read_text())
         self.assertEqual(pref.read_text(), '<map><boolean name="other" value="true" />'
                                            '<boolean name="eFuse" value="false" /></map>\n')
 

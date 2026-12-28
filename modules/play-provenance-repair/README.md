@@ -10,7 +10,7 @@ This problem is separate from Play Integrity. The Play Store can know that you o
 
 ## Use it
 
-Flash the ZIP in your root manager. The module has no boot scripts, mounts nothing, and changes nothing until you confirm an action. KernelSU and APatch open the WebUI from the module list. Magisk has no built-in WebUI, so use the shell commands below there.
+Flash the ZIP in your root manager. The module needs Android 14 or later, because Android 13 does not show which app started an installation. It has no boot scripts, mounts nothing, and changes nothing until you confirm an action. KernelSU and APatch open the WebUI from the module list. Magisk has no built-in WebUI, so use the shell commands below there.
 
 In the module's WebUI:
 

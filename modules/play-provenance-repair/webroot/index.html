@@ -318,10 +318,10 @@
       <button id="repairBtn" class="danger">Repair provenance</button>
       <button id="clearEfuseBtn" class="hidden">Clear stale Play warning</button>
     </div>
-    <div id="progressPanel" class="progress-panel hidden" role="status" aria-live="polite">
+    <div id="progressPanel" class="progress-panel hidden" role="status">
       <div class="progress-head">
         <div><span id="progressSpinner" class="spinner"></span><span id="progressTitle" class="progress-title">Working…</span></div>
-        <span id="progressElapsed" class="meta">0s</span>
+        <span id="progressElapsed" class="meta" aria-live="off">0s</span>
       </div>
       <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
       <div id="progressStep" class="progress-step meta">Starting…</div>
@@ -329,13 +329,13 @@
     <pre id="output" class="hidden"></pre>
   </section>
 
-  <section id="batch" class="card hidden" aria-live="polite">
+  <section id="batch" class="card hidden">
     <div class="row" style="justify-content:space-between">
       <h2 id="batchTitle" style="margin:0">Repairing apps</h2>
       <button id="batchStopBtn">Stop</button>
     </div>
     <div class="progress-track" style="margin-top:12px"><div id="batchBar" class="progress-bar determinate" style="width:0"></div></div>
-    <div id="batchSummary" class="meta" style="margin-top:9px"></div>
+    <div id="batchSummary" class="meta" aria-live="polite" style="margin-top:9px"></div>
     <ol id="batchList"></ol>
   </section>
 
@@ -375,6 +375,8 @@
   const labels = new Map();
   const picked = new Set();
   let selected = null;
+  // The app that the details show, also when its inspection failed.
+  let inspected = '';
   let busy = false;
   let stopBatch = false;
   let cbSeq = 0;
@@ -588,7 +590,11 @@
       await sleep(400);
     }
 
-    throw new Error(`Operation is still running after 5 minutes (PID ${pid}). You can close the WebUI; the background process was not killed. Its output is in ${outFile}.`);
+    throw new Error(`Operation is still running after 5 minutes (PID ${pid}). Let it finish before you start another one. You can close the WebUI. Its output is in ${outFile}.`);
+  }
+
+  function stillRunning(error) {
+    return error.message.includes('still running');
   }
 
   function escapeHtml(s) {
@@ -761,7 +767,7 @@
       sortApps();
       state.textContent = `${apps.length} apps. Tap one to inspect it, or select several to repair them in a row.`;
       renderResults();
-      if (await loadLabels() && user === currentUser) {
+      if (await loadLabels().catch(() => false) && user === currentUser) {
         sortApps();
         renderResults();
       }
@@ -785,6 +791,7 @@
       return;
     }
     if (busy) return;
+    inspected = pkg;
 
     // A completed/failed operation belongs to the previously inspected app.
     // Clear that transient UI before showing another inspection (or a manual
@@ -932,9 +939,10 @@
     } catch (e) {
       out.textContent += '\n\nERROR: ' + e.message;
       const title = repairCompleted ? 'Repair succeeded; refresh failed' :
-        reinstalled ? 'Reinstall succeeded; verification failed' : 'Repair failed';
+        reinstalled ? 'Reinstall succeeded; verification failed' :
+          stillRunning(e) ? 'Repair still running' : 'Repair failed';
       $('status').textContent = title;
-      $('status').className = 'status ' + (repairCompleted || reinstalled ? 'warn' : 'bad');
+      $('status').className = 'status ' + (title === 'Repair failed' ? 'bad' : 'warn');
       finishProgress(false, title);
       $('progressStep').textContent = e.message;
       toast(title);
@@ -959,6 +967,7 @@
     $('batch').classList.remove('hidden');
     $('batchStopBtn').classList.remove('hidden');
     $('batchStopBtn').disabled = false;
+    $('batchBar').style.width = '0';
     $('batchList').innerHTML = pkgs.map((p, i) => `
       <li><details id="batchItem${i}">
         <summary><span class="grow">${nameLines(p)}</span>
@@ -999,7 +1008,7 @@
       } catch (e) {
         text += `\n\nERROR: ${e.message}`;
         // A repair that is still running must not overlap the next one.
-        const running = /still running/.test(e.message);
+        const running = stillRunning(e);
         if (running) stopBatch = true;
         status.textContent = running ? 'Still running' : 'Failed';
         status.className = 'status bad';
@@ -1014,7 +1023,8 @@
     if (results.failed) parts.push(`${results.failed} failed`);
     if (results.skipped) parts.push(`${results.skipped} skipped`);
     $('batchTitle').textContent = stopBatch ? 'Stopped' : 'Done';
-    $('batchSummary').textContent = parts.join(', ') + '. Tap an app to see its transcript. Failed apps stay selected.';
+    $('batchSummary').textContent = parts.join(', ') + '. Tap an app to see its transcript.' +
+      (picked.size ? ' Apps that were not repaired stay selected.' : '');
     $('batchStopBtn').classList.add('hidden');
     toast(parts.join(', '));
     await refreshInstallers();
@@ -1048,6 +1058,7 @@
     showProgress('Clearing stale warning', 'Starting cleanup process…');
     await allowPaint();
 
+    let cleanupCompleted = false;
     try {
       const r = await runLongBackend('clear-efuse', pkg, text => {
         out.textContent = text || 'Starting cleanup…\n';
@@ -1057,6 +1068,7 @@
       out.textContent = (r.stdout || '').trim();
       if (r.errno !== 0) throw new Error('Cleanup command exited with code ' + r.errno);
 
+      cleanupCompleted = true;
       const finalOutput = (r.stdout || '').trim();
       out.textContent = finalOutput;
       out.scrollTop = out.scrollHeight;
@@ -1073,11 +1085,13 @@
       out.scrollTop = out.scrollHeight;
     } catch (e) {
       out.textContent += '\n\nERROR: ' + e.message;
-      $('status').textContent = 'Cleanup failed';
-      $('status').className = 'status bad';
-      finishProgress(false, 'Cleanup failed');
+      const title = cleanupCompleted ? 'Cleanup succeeded; refresh failed' :
+        stillRunning(e) ? 'Cleanup still running' : 'Cleanup failed';
+      $('status').textContent = title;
+      $('status').className = 'status ' + (title === 'Cleanup failed' ? 'bad' : 'warn');
+      finishProgress(false, title);
       $('progressStep').textContent = e.message;
-      toast('Cleanup failed');
+      toast(title);
     } finally {
       setBusy(false);
     }
@@ -1126,7 +1140,7 @@
     renderResults();
     loadApps();
   });
-  $('refreshBtn').addEventListener('click', () => selected && inspectPackage(selected.pkg));
+  $('refreshBtn').addEventListener('click', () => inspectPackage(inspected));
   $('repairBtn').addEventListener('click', repairSelected);
   $('clearEfuseBtn').addEventListener('click', clearEfuseSelected);
   $('repairSelectedBtn').addEventListener('click', repairPicked);
