@@ -1,9 +1,5 @@
 {
-  "log": {
-    "access": "none",
-    "error": "none",
-    "loglevel": "none"
-  },
+  "log": { "loglevel": "none" },
   "inbounds": [
     {
       "tag": "playstore-tcp",
@@ -16,47 +12,21 @@
       },
       "sniffing": {
         "enabled": true,
-        "destOverride": [
-          "tls"
-        ],
+        "destOverride": ["tls"],
         "routeOnly": true
       }
     }
   ],
   "outbounds": [
-    {
-      "tag": "direct",
-      "protocol": "freedom"
-    },
-    {
-      "tag": "block",
-      "protocol": "blackhole",
-      "settings": {
-        "response": {
-          "type": "none"
-        }
-      }
-    }
+    { "tag": "block", "protocol": "blackhole" },
+    { "tag": "direct", "protocol": "freedom" }
   ],
   "routing": {
-    "domainStrategy": "AsIs",
     "rules": [
       {
-        "type": "field",
-        "inboundTag": [
-          "playstore-tcp"
-        ],
-        "domain": [
-          "full:play-fe.googleapis.com"
-        ],
+        "inboundTag": ["playstore-tcp"],
+        "domain": ["full:play-fe.googleapis.com"],
         "outboundTag": "direct"
-      },
-      {
-        "type": "field",
-        "inboundTag": [
-          "playstore-tcp"
-        ],
-        "outboundTag": "block"
       }
     ]
   }

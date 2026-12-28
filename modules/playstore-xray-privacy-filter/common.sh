@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Shared by service.sh and toggle.sh, which set MODDIR before they source it.
+# Shared by service.sh, toggle.sh, and uninstall.sh, which set MODDIR before they source it.
 # shellcheck disable=SC2034 # used by the scripts that source this file
 
 STATE="/data/adb/playstore_xray_privacy_filter"
@@ -58,33 +58,21 @@ hooked() {
 # BusyBox crashes when it compares one with an emoji.
 set_description() {
     prop="$MODDIR/module.prop"
-    [ -f "$prop" ] || return 0
-    if ! awk -v status="$1" '/^description=/ {
+    ! grep -qF "description=[$1] " "$prop" || return 0
+    awk -v status="$1" '/^description=/ {
             d = substr($0, 13)
             if (substr(d, 1, 1) == "[") d = substr(d, index(d, "] ") + 2)
             $0 = "description=[" status "] " d
-        } { print }' "$prop" > "$prop.$$"; then
-        rm -f "$prop.$$"
-        return 1
-    fi
-    if cmp -s "$prop.$$" "$prop"; then
-        rm -f "$prop.$$"
-    else
-        chmod 0644 "$prop.$$" && mv -f "$prop.$$" "$prop"
-    fi
+        } { print }' "$prop" > "$prop.$$" && chmod 0644 "$prop.$$" && mv -f "$prop.$$" "$prop"
+    rm -f "$prop.$$"
 }
 
 # Shows whether the filter is on. Call it with the lock held, so that a pause
 # cannot change the state meanwhile.
 show_status() {
     if [ -f "$PAUSED" ]; then
-        UNTIL="$(cat "$PAUSED" 2>/dev/null)"
-        AT=""
-        case "$UNTIL" in
-            '' | *[!0-9]*) ;;
-            *) AT="$(date -d "@$(($(date +%s) + UNTIL - $(uptime_seconds)))" '+%H:%M' 2>/dev/null)" ;;
-        esac
-        set_description "⏸️ Paused${AT:+ until $AT}"
+        UNTIL=$(($(date +%s) + $(cat "$PAUSED") - $(uptime_seconds)))
+        set_description "⏸️ Paused until $(date -d "@$UNTIL" '+%H:%M')"
     elif ! hooked; then
         set_description "❌ Off: firewall rules are missing, see boot.log"
     elif ! xray_running; then

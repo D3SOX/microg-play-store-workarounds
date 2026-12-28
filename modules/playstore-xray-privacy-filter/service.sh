@@ -4,8 +4,6 @@ MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$MODDIR/common.sh"
 CONFIG="$MODDIR/config.json"
-# v1.0 kept the PID file here, where it survived reboots.
-OLD_PIDFILE="$STATE/xray.pid"
 
 # How often to check that Xray still runs, and the longest wait after restarts.
 WATCH_SECONDS=30
@@ -13,7 +11,6 @@ WATCH_MAX_SECONDS=3600
 
 mkdir -p "$STATE"
 : > "$BOOTLOG"
-rm -f "$OLD_PIDFILE"
 
 FAILED=0
 ipt() {
@@ -79,7 +76,6 @@ user_ids() {
 # it yet is blocked as soon as it is installed. The watchdog calls this again
 # for UIDs that have rules, because a plain `iptables -F` empties the chain and
 # keeps it. Sets INCOMPLETE to 1 while the rules of a UID are incomplete.
-INCOMPLETE=0
 filter_app_id() {
     INCOMPLETE=0
     for U in $(user_ids); do
@@ -119,7 +115,6 @@ package_manager_uid() {
 # Puts back the jumps to this module's chains that something else removed from
 # OUTPUT, and the chains themselves. Without the jumps, the Play Store would
 # have unfiltered network access until the next reboot.
-REHOOK_ERRORS=" "
 rehook() {
     for SPEC in $TABLES; do
         BIN=${SPEC%:*} TABLE=${SPEC#*:}
@@ -130,12 +125,8 @@ rehook() {
         "$BIN" -w -t "$TABLE" -C OUTPUT -j "$CHAIN" 2>/dev/null && continue
         if "$BIN" -w -t "$TABLE" -I OUTPUT 1 -j "$CHAIN" 2>/dev/null; then
             log "WARNING $BIN $TABLE OUTPUT lost its jump to $CHAIN; restored it"
-            REHOOK_ERRORS="$(echo "$REHOOK_ERRORS" | sed "s/ $SPEC / /")"
         else
-            # Log a failure once, not on every check.
-            case "$REHOOK_ERRORS" in *" $SPEC "*) continue ;; esac
             log "ERROR could not restore the jump to $CHAIN in $BIN $TABLE OUTPUT; retrying"
-            REHOOK_ERRORS="$REHOOK_ERRORS$SPEC "
         fi
     done
 }
@@ -157,12 +148,8 @@ record_status() {
     fi
     show_status
 }
-status() {
-    locked record_status
-}
 
-# Takes the lock that toggle.sh holds for a pause or resume. Giving up without
-# it changes nothing.
+# Takes the lock that toggle.sh holds for a pause or resume.
 locked() {
     {
         flock 9 && "$@"
@@ -176,9 +163,8 @@ owns_watchdog() {
 start_xray() {
     # Xray logs no traffic, only why it cannot start.
     "$XRAY" run -c "$CONFIG" >>"$BOOTLOG" 2>&1 &
-    XRAY_PID=$!
-    echo "$XRAY_PID" > "$PIDFILE"
-    log "started xray pid=$XRAY_PID"
+    echo "$!" > "$PIDFILE"
+    log "started xray pid=$!"
 }
 
 # KernelSU's soft restart keeps processes and /dev, so the watchdog of an older
@@ -198,33 +184,13 @@ APP_ID="$(packages_list_app_id)"
 [ -z "$APP_ID" ] || filter_app_id "$APP_ID" packages.list
 
 # Reuse Xray only if the PID actually belongs to this module's binary.
-if [ -f "$PIDFILE" ]; then
-    OLD_PID="$(cat "$PIDFILE" 2>/dev/null)"
-    OLD_EXE=""
-    [ -n "$OLD_PID" ] && OLD_EXE="$(readlink "/proc/$OLD_PID/exe" 2>/dev/null)"
-    if [ -n "$OLD_PID" ] && [ "$OLD_EXE" = "$XRAY" ]; then
-        log "xray already running pid=$OLD_PID"
-    else
-        log "discarding stale pidfile pid=${OLD_PID:-none} exe=${OLD_EXE:-none}"
-        # The binary that a module update replaced.
-        [ "$OLD_EXE" != "$XRAY (deleted)" ] || kill "$OLD_PID"
-        rm -f "$PIDFILE"
-    fi
-fi
-
-if [ ! -f "$PIDFILE" ]; then
+if xray_running; then
+    log "xray already running pid=$PID"
+else
+    # The binary that a module update replaced.
+    [ "$(readlink "/proc/$PID/exe" 2>/dev/null)" != "$XRAY (deleted)" ] || kill "$PID"
     start_xray
 fi
-
-I=0
-while ! ss -lnt 2>/dev/null | grep -q '127\.0\.0\.1:12345'; do
-    I=$((I + 1))
-    if [ "$I" -ge 15 ]; then
-        log "ERROR xray did not listen on 127.0.0.1:12345; Play Store traffic stays blocked"
-        break
-    fi
-    sleep 1
-done
 
 # Confirm the UID once PackageManager is up.
 PM_UID=""
@@ -256,16 +222,16 @@ if [ "$FAILED" = "1" ]; then
 else
     log "rules installed"
 fi
-status
+locked record_status
 
-# The Play Store's DownloadService crashes on this setup when it attempts a
-# systemExempted foreground service without the required exemption. This
-# component is not required by the tested minimal Play Integrity path.
-# Only mark it as module-owned if it was enabled before we changed it.
-# This runs before the users are unlocked, when queries hide components that
-# are not direct-boot aware, so ask for both kinds (MATCH_DIRECT_BOOT_AWARE |
-# MATCH_DIRECT_BOOT_UNAWARE). Disabled components stay hidden, and so does the
-# service of a user without the Play Store.
+# The Play Store's DownloadService crashes when it starts a systemExempted
+# foreground service without the device-idle exemption, which this module
+# removes. Play Integrity does not need it. The marker lists only users whose
+# service this module disabled. The query does not find disabled services, or
+# users without the Play Store.
+# At boot the users are still locked, and queries hide components that are not
+# direct-boot aware, so ask for both kinds (MATCH_DIRECT_BOOT_AWARE |
+# MATCH_DIRECT_BOOT_UNAWARE).
 DOWNLOAD_CHECKED=" "
 disable_download_service() {
     for U in $(user_ids); do
@@ -347,5 +313,5 @@ while sleep "$WATCH_SECONDS" && owns_watchdog; do
             [ "$DELAY" -le "$WATCH_MAX_SECONDS" ] || DELAY="$WATCH_MAX_SECONDS"
         fi
     fi
-    status
+    locked record_status
 done

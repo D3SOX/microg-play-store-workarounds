@@ -75,8 +75,7 @@ resume() {
 }
 
 # One change at a time, so a resume from the watchdog cannot remove the marker
-# of a pause that started after it. A pause needs the lock to start, and a
-# reboot ends it, so giving up without the lock never leaves the filter off.
+# of a pause that started after it.
 # Open the lock for a command group: Android's mksh closes a descriptor that
 # exec opens before it runs flock.
 {
