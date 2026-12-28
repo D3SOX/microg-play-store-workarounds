@@ -56,7 +56,7 @@ resume() {
         # This fails when something else just deleted the chain. service.sh
         # soon creates and fills it again, also during a pause.
         "${SPEC%:*}" -w -t "${SPEC#*:}" -C OUTPUT -j "$CHAIN" 2>/dev/null ||
-            "${SPEC%:*}" -w -t "${SPEC#*:}" -I OUTPUT 1 -j "$CHAIN" || FAILED=1
+            "${SPEC%:*}" -w -t "${SPEC#*:}" -I OUTPUT 1 -j "$CHAIN" 2>/dev/null || FAILED=1
     done
     if [ "$FAILED" = "1" ]; then
         log "ERROR could not turn the filter back on"

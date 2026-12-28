@@ -245,7 +245,7 @@ chain="{self.root}/chain-{name}-${{table:-filter}}"
 rule=$(echo "$*" | sed 's/.* -[ACI] playstore_xray //')
 case "$*" in
  *" -C OUTPUT "*) [ -f "$hook" ] ;;
- *" -I OUTPUT "*) [ -f "$chain" ] && touch "$hook" ;;
+ *" -I OUTPUT "*) if [ -f "$chain" ]; then touch "$hook"; else echo "no such target" >&2; exit 2; fi ;;
  *" -D OUTPUT "*) [ -f "$hook" ] && rm "$hook" ;;
  *" -N "*) [ ! -f "$chain" ] && touch "$chain" ;;
  *" -F "*) : > "$chain" ;;
@@ -312,7 +312,7 @@ done''')
         toggle, out = self.moddir / 'toggle.sh', self.root / 'out'
         (self.root / 'watch_limit').write_text('2')
         self.on_tick(f'''if [ "$(wc -l < "{self.root / 'watch'}")" = 1 ]; then
- sh "{toggle}" >/dev/null; rm "{self.root}"/chain-*; sh "{toggle}" > "{out}"; cp "{self.paused}" "{self.root}/still"
+ sh "{toggle}" >/dev/null; rm "{self.root}"/chain-*; sh "{toggle}" > "{out}" 2>&1; cp "{self.paused}" "{self.root}/still"
 else
  cp "{self.root}/chain-ip6tables-filter" "{self.root}/refilled"; sh "{toggle}" >> "{out}"
 fi''')
