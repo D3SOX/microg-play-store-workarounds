@@ -27,12 +27,12 @@ function header(p,    first, k, j) {
 }
 
 function expect(p, tag) {
-    if (!header(p) || T != tag) failed = 1
+    if (failed || !header(p) || T != tag) failed = 1
     return !failed
 }
 
 function time_at(p,    s, j, v) {
-    if (!header(p) || (T != "17" && T != "18")) { failed = 1; return "" }
+    if (failed || !header(p) || (T != "17" && T != "18")) { failed = 1; return "" }
     s = ""
     for (j = 0; j < L; j++) {
         v = hv(b[p + H + j])
@@ -72,21 +72,19 @@ BEGIN { HEX = "0123456789abcdef" }
 END {
     p = 1
     if (expect(p, "30")) p += H                     # Certificate
-    if (!failed && expect(p, "30")) p += H          # TBSCertificate
+    if (expect(p, "30")) p += H                     # TBSCertificate
     if (!failed && b[p] == "a0" && header(p)) p += H + L  # version
     serial = ""
-    if (!failed && expect(p, "02")) {
+    if (expect(p, "02")) {
         for (j = 0; j < L; j++) serial = serial b[p + H + j]
         p += H + L
     }
-    if (!failed && expect(p, "30")) p += H + L      # signature algorithm
-    if (!failed && expect(p, "30")) p += H + L      # issuer
-    if (!failed && expect(p, "30")) p += H          # validity
-    if (!failed) {
-        before = time_at(p)
-        p += H + L
-    }
-    if (!failed) after = time_at(p)
+    if (expect(p, "30")) p += H + L                 # signature algorithm
+    if (expect(p, "30")) p += H + L                 # issuer
+    if (expect(p, "30")) p += H                     # validity
+    before = time_at(p)
+    p += H + L
+    after = time_at(p)
     sub(/^0+/, "", serial)
     if (failed || serial == "") {
         print "error"

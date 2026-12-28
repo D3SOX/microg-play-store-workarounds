@@ -11,31 +11,11 @@
 MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$MODDIR/common.sh"
-OMK_MODULE="/data/adb/modules/oh_my_keymint"
-KEYBOX="/data/misc/keystore/omk/keybox.xml"
-OMK_CONFIG="/data/misc/keystore/omk/config.toml"
-STATE="/data/adb/omk_keybox_updater"
-STATUS="$STATE/status.json"
 # Warn this many days before the keybox or profile expires.
 KEYBOX_WARN_DAYS=2
 PIF_WARN_DAYS=3
 # sleep stops while the phone is suspended, so wake often and go by the clock.
 INTERVAL=300
-
-export LC_ALL=C
-umask 077
-
-# Refreshes the cached revocation list. A stale list can miss new revocations,
-# but is better than none, so keep it when the download fails.
-refresh() {
-    command -v curl > /dev/null && mkdir -p "$STATE" && chmod 700 "$STATE" || return 1
-    if fetch "$STATUS_URL" "$STATUS.tmp.$$" && grep -q '"entries"' "$STATUS.tmp.$$"; then
-        mv -f "$STATUS.tmp.$$" "$STATUS"
-        return
-    fi
-    rm -f "$STATUS.tmp.$$"
-    return 1
-}
 
 # Prints "revoked <serial>", "expired <notAfter>", "invalid", "expiring
 # <notAfter>", or "valid <notAfter>" for the current keybox, in that order.
@@ -44,9 +24,7 @@ refresh() {
 # readable keybox.
 keybox_states() {
     now=$(date -u +%Y%m%d%H%M%S)
-    # Shell arithmetic can be 32-bit, so add the seconds in awk.
-    soon=$(awk -v now="$(date +%s)" -v days="$KEYBOX_WARN_DAYS" 'BEGIN { printf "%d", now + days * 86400 }')
-    soon=$(date -u -d "@$soon" +%Y%m%d%H%M%S)
+    soon=$(date -u -d "@$(($(date +%s) + KEYBOX_WARN_DAYS * 86400))" +%Y%m%d%H%M%S)
     certs=$(awk -f "$MODDIR/keybox.awk" "$KEYBOX" 2>/dev/null | while read -r kind value; do
         [ "$kind" = CERT ] || continue
         printf '%s' "$value" | base64 -d 2>/dev/null | od -An -v -tx1 | awk -v now="$now" -f "$MODDIR/certinfo.awk"
@@ -77,9 +55,7 @@ profile_state() {
         "$PIF_PROFILE" 2>/dev/null | tail -n 1)
     [ -n "$expiry" ] || return 0
     today=$(date -u +%Y%m%d)
-    # Shell arithmetic can be 32-bit, so add the seconds in awk.
-    soon=$(awk -v now="$(date +%s)" -v days="$PIF_WARN_DAYS" 'BEGIN { printf "%d", now + days * 86400 }')
-    soon=$(date -u -d "@$soon" +%Y%m%d)
+    soon=$(date -u -d "@$(($(date +%s) + PIF_WARN_DAYS * 86400))" +%Y%m%d)
     date=$(echo "$expiry" | sed 's/^\(....\)\(..\)/\1-\2-/')
     if [ "$today" -ge "$expiry" ]; then
         echo "expired $date"

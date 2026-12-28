@@ -6,29 +6,12 @@
 MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$MODDIR/common.sh"
-OMK_MODULE="/data/adb/modules/oh_my_keymint"
-OMK_DIR="/data/misc/keystore/omk"
-KEYBOX="$OMK_DIR/keybox.xml"
-OMK_LOG="$OMK_DIR/logs/keymint.log"
-STATE="/data/adb/omk_keybox_updater"
-BACKUPS="$STATE/backups"
-KEEP_BACKUPS=5
-WAIT_SECONDS=15
 
 SOURCES="yurikey integritybox"
 YURIKEY_URL="https://raw.githubusercontent.com/Yurii0307/yurikey/main/key"
 INTEGRITYBOX_URL="https://github.com/MeowDump/Integrity-Box/releases/download/archive/Megatron"
 # SHA-256 of the certificates at https://android.googleapis.com/attestation/root
 GOOGLE_ROOTS="cedb1cb6dc896ae5ec797348bce9286753c2b38ee71ce0fbe34a9a1248800dfc 6d9db4ce6c5c0b293166d08986e05774a8776ceb525d9e4329520de12ba4bcc0"
-
-export LC_ALL=C
-umask 077
-
-say() { echo "$*"; }
-fail() {
-    echo "! $*"
-    exit 1
-}
 
 # Shell arithmetic can be 32-bit, so compare the 14-digit times in awk.
 later() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
@@ -63,7 +46,7 @@ check_keybox() {
     open=0 ec=0
     awk -f "$MODDIR/keybox.awk" "$1" > "$WORK/items" || return 1
     while read -r kind value; do
-        # A download cut off mid-entry must not pass without the END checks.
+        # Every entry must be closed, and nothing may stand outside of one.
         case "$kind" in
             KEY) [ "$open" = 0 ] || { say "  incomplete $alg key"; return 1; } ;;
             *) [ "$open" = 1 ] || { say "  incomplete keybox"; return 1; } ;;
@@ -86,7 +69,7 @@ check_keybox() {
                     expired) say "  $alg certificate $certs expired on $(when "$4")"; return 1 ;;
                     future) say "  $alg certificate $certs is not valid before $(when "$3")"; return 1 ;;
                 esac
-                if grep -q -e "\"$1\"" -e "\"$2\"" "$WORK/status.json"; then
+                if grep -q -e "\"$1\"" -e "\"$2\"" "$STATUS"; then
                     say "  $alg certificate $certs is revoked"
                     return 1
                 fi
@@ -109,65 +92,31 @@ check_keybox() {
                 ;;
         esac
     done < "$WORK/items"
+    # A download cut off mid-entry skipped the END checks.
     [ "$open" = 0 ] || { say "  incomplete $alg key"; return 1; }
     [ "$ec" = 1 ] || { say "  incomplete keybox: no complete EC key"; return 1; }
 }
 
-# Waits for OhMyKeymint to reload keybox.xml. Sets RESULT to ok, rejected, or
-# timeout.
-await_reload() {
-    i=0
-    while [ "$i" -lt "$WAIT_SECONDS" ]; do
-        sleep 1
-        size=$(wc -c < "$OMK_LOG" 2>/dev/null || echo 0)
-        [ "$size" -ge "$LOG_POS" ] || LOG_POS=0
-        case "$(tail -c +"$((LOG_POS + 1))" "$OMK_LOG" 2>/dev/null)" in
-            *"invalid keybox.xml"* | *"(fallback=true)"*) RESULT=rejected; return ;;
-            *"(fallback=false)"*) RESULT=ok; return ;;
-        esac
-        i=$((i + 1))
-    done
-    RESULT="timeout"
-}
-
-# Replaces keybox.xml in one rename, with the owner, mode, and SELinux label
-# OhMyKeymint uses.
-place() {
-    tmp="$OMK_DIR/.keybox.xml.tmp-$$"
-    LOG_POS=$(wc -c < "$OMK_LOG" 2>/dev/null || echo 0)
-    if cp "$1" "$tmp" && chown "$OWNER" "$tmp" && chmod "$MODE" "$tmp" &&
-        chcon "$CONTEXT" "$tmp" && mv -f "$tmp" "$KEYBOX"; then
-        return 0
-    fi
-    rm -f "$tmp"
-    return 1
+reload_result() {
+    case "$1" in
+        *"invalid keybox.xml"* | *"(fallback=true)"*) RESULT=rejected ;;
+        *"(fallback=false)"*) RESULT=ok ;;
+    esac
 }
 
 [ "$(id -u)" = 0 ] || fail "Run this as root."
-[ -d "$OMK_MODULE" ] && [ ! -e "$OMK_MODULE/disable" ] && [ ! -e "$OMK_MODULE/remove" ] ||
-    fail "OhMyKeymint is not installed or not enabled."
+enabled "$OMK_MODULE" || fail "OhMyKeymint is not installed or not enabled."
 [ -d "$OMK_DIR" ] || fail "$OMK_DIR does not exist. Boot once with OhMyKeymint enabled."
 command -v curl > /dev/null || fail "curl is missing."
 
 WORK=$(mktemp -d "${TMPDIR:-/data/local/tmp}/omk-keybox.XXXXXX") || fail "Could not create a work directory."
-# Once the fresh revocation list is shared, update the module description on
-# every exit, also when nothing changed.
-SHARED=""
-trap 'rm -rf "$WORK"; [ -z "$SHARED" ] || sh "$MODDIR/service.sh" --status' EXIT
+# Update the module description on every exit, also when nothing changed.
+trap 'rm -rf "$WORK"; sh "$MODDIR/service.sh" --status' EXIT
 trap 'exit 1' INT TERM
 NOW=$(date -u +%Y%m%d%H%M%S)
-[ "${#NOW}" -eq 14 ] || fail "Could not read the current time."
 
 say "- Downloading Google's revocation list"
-if ! fetch "$STATUS_URL" "$WORK/status.json" || ! grep -q '"entries"' "$WORK/status.json"; then
-    fail "Could not download the revocation list. Nothing changed."
-fi
-# service.sh checks the keybox against the same list, also for the description.
-if mkdir -p "$STATE" && chmod 700 "$STATE" && cp "$WORK/status.json" "$STATE/status.json.tmp.$$"; then
-    mv -f "$STATE/status.json.tmp.$$" "$STATE/status.json" && SHARED=1
-else
-    rm -f "$STATE/status.json.tmp.$$"
-fi
+refresh || fail "Could not download the revocation list. Nothing changed."
 
 CURRENT_OK=0
 CURRENT_EXPIRES=""
@@ -210,30 +159,10 @@ if [ "$CURRENT_OK" = 1 ] && ! later "$BEST_EXPIRES" "$CURRENT_EXPIRES"; then
     exit 0
 fi
 
-OWNER=$(stat -c %u:%g "$KEYBOX" 2>/dev/null) || OWNER=1017:1017
-MODE=$(stat -c %a "$KEYBOX" 2>/dev/null) || MODE=600
-# shellcheck disable=SC2012 # toybox stat has no SELinux context field
-CONTEXT=$(ls -Z "$KEYBOX" 2>/dev/null | awk '{ print $1 }')
-case "$CONTEXT" in u:object_r:*) ;; *) CONTEXT=u:object_r:keystore_data_file:s0 ;; esac
-
-BACKUP=""
-if [ -f "$KEYBOX" ]; then
-    if ! mkdir -p "$BACKUPS" || ! chmod 700 "$STATE" "$BACKUPS"; then
-        fail "Could not create $BACKUPS. Nothing changed."
-    fi
-    BACKUP="$BACKUPS/keybox-$(date -u +%Y%m%d-%H%M%S)-$$.xml"
-    cp "$KEYBOX" "$BACKUP" || fail "Could not back up the current keybox. Nothing changed."
-    # Backup names sort by date, so the oldest come first and the new one stays.
-    set -- "$BACKUPS"/keybox-*.xml
-    while [ "$#" -gt "$KEEP_BACKUPS" ]; do
-        [ "$1" = "$BACKUP" ] || rm -f "$1"
-        shift
-    done
-fi
-
+back_up "$KEYBOX"
 say "- Installing the $BEST keybox"
 say "  OhMyKeymint deletes app keys tied to the old keybox, so some apps may ask you to sign in again."
-place "$WORK/$BEST.xml" || fail "Could not write $KEYBOX. Nothing changed."
+place "$WORK/$BEST.xml" "$KEYBOX" || fail "Could not write $KEYBOX. Nothing changed."
 
 await_reload
 if [ "$RESULT" = timeout ] && cmp -s "$WORK/$BEST.xml" "$KEYBOX"; then
@@ -252,7 +181,7 @@ fi
 
 say "! OhMyKeymint rejected the new keybox."
 [ -n "$BACKUP" ] || fail "OhMyKeymint is using its bundled template keybox."
-if place "$BACKUP" && await_reload && [ "$RESULT" = ok ]; then
+if place "$BACKUP" "$KEYBOX" && await_reload && [ "$RESULT" = ok ]; then
     fail "Restored the previous keybox."
 fi
 fail "Could not restore the previous keybox. Copy $BACKUP to $KEYBOX."

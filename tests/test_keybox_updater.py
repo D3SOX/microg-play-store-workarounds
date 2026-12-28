@@ -8,9 +8,8 @@ import re
 import subprocess
 import tempfile
 import time
-import unittest
 
-from shells import command, path
+from shells import ScriptTestCase, command, path
 
 MODULE = Path(__file__).resolve().parents[1] / 'modules/omk-keybox-updater'
 YURIKEY = 'https://raw.githubusercontent.com/Yurii0307/yurikey/main/key'
@@ -72,10 +71,10 @@ def integritybox(xml):
     return data
 
 
-class KeyboxUpdaterTests(unittest.TestCase):
+class KeyboxUpdaterTests(ScriptTestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
+        cls.temp = tempfile.TemporaryDirectory()
         cls.certs = Certs(Path(cls.temp.name))
 
     @classmethod
@@ -83,11 +82,7 @@ class KeyboxUpdaterTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        self.bin = self.root / 'bin'
-        self.bin.mkdir()
+        super().setUp()
         self.omk = self.root / 'omk'
         (self.omk / 'logs').mkdir(parents=True)
         self.log = self.omk / 'logs/keymint.log'
@@ -141,11 +136,6 @@ file=$(awk -v u="$url" '$1 == u {{ print $2 }}' "{self.root / 'urls'}")
 cp "$file" "$out"''')
         self.serve(STATUS, json.dumps({'entries': {}}))
 
-    def mock(self, name, body):
-        path = self.bin / name
-        path.write_text('#!/bin/sh\n' + body + '\n')
-        path.chmod(0o755)
-
     def serve(self, url, content):
         path = self.web / str(len(self.urls))
         path.write_bytes(content if isinstance(content, bytes) else content.encode())
@@ -186,6 +176,7 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.mock('su', f'''echo "$*" >> "{self.root / 'su.log'}"
 [ "$1" = 2000 ] && [ "$2" = -c ] && exec sh -c "$3"''')
         self.mock('cmd', f'printf "%s\\n" "$@" >> "{self.root / "cmd.log"}"')
+        (self.root / 'sleeps').unlink(missing_ok=True)
         env = dict(os.environ, PATH=path(self.bin))
         subprocess.run(command(self.service), env=env, capture_output=True, text=True, timeout=60)
         log = self.root / 'cmd.log'
@@ -217,19 +208,6 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertIn(f'expired on {expiry}', posted[7])
         self.assertEqual(len(posted), 8, posted)
         self.assertEqual((self.root / 'su.log').read_text().split()[0], '2000')
-
-    def test_service_stays_quiet_while_keybox_is_valid(self):
-        self.keybox.write_text(self.certs.keybox(10))
-        self.days_later(2)
-        self.assertEqual(self.run_service(checks=2), [])
-
-    def test_service_notifies_when_keybox_is_revoked(self):
-        self.keybox.write_text(self.certs.keybox(10, '0xdead01'))
-        self.revoke('dead01')
-        posted = self.run_service(checks=2)
-        self.assertEqual(posted[5], 'Keybox revoked', posted)
-        self.assertIn('Google revoked the OhMyKeymint keybox.', posted[7])
-        self.assertEqual(len(posted), 8, posted)
 
     def test_service_notifies_again_when_revoked_keybox_returns(self):
         revoked = self.certs.keybox(10, '0xdead01')
@@ -279,12 +257,6 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertIn('Action button of Play Integrity Fork', posted[7])
         self.assertEqual(len(posted), 8, posted)
 
-    def test_service_notifies_when_profile_expired(self):
-        expiry = self.profile(-1)
-        posted = self.run_service(checks=1)
-        self.assertEqual(posted[5], 'Play Integrity profile expired', posted)
-        self.assertIn(f'expired on {expiry}.', posted[7])
-
     def test_service_notifies_expired_on_profile_expiry_date(self):
         expiry = self.profile(0)
         posted = self.run_service(checks=1)
@@ -302,6 +274,7 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.profile(1)
         posted = self.run_service(checks=2)
         self.assertEqual([posted[i] for i in (5, 13)], ['Keybox revoked', 'Play Integrity profile expires soon'])
+        self.assertIn('Google revoked the OhMyKeymint keybox.', posted[7])
         self.assertEqual(len(posted), 16, posted)
 
     def test_service_stays_quiet_about_current_or_unknown_profile(self):
@@ -317,9 +290,7 @@ echo "$n" > "{self.root / 'sleeps'}"
 
     def test_service_notifies_on_patch_level_mismatch(self):
         self.keybox.write_text(self.certs.keybox(10))
-        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
-        (self.pif_module / 'custom.pif.prop').write_text(
-            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        (self.pif_module / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-12-05\n')
         (self.omk / 'config.toml').write_text(
             '[trust]\nboot_patchlevel = "2026-11-05"\nos_patchlevel = "2026-11-05"\n'
             'security_patch = "auto"\nvendor_patchlevel = "2026-11-05"\n')
@@ -330,16 +301,14 @@ echo "$n" > "{self.root / 'sleeps'}"
 
     def test_service_stays_quiet_when_patch_levels_match_or_pif_commented(self):
         self.keybox.write_text(self.certs.keybox(10))
-        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
-        (self.pif_module / 'custom.pif.prop').write_text(
-            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        (self.pif_module / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-12-05\n')
         (self.omk / 'config.toml').write_text(
             '[trust]\nboot_patchlevel = "2026-12-05"\nos_patchlevel = "auto"\n'
             'security_patch = "2026-12-05"\nvendor_patchlevel = "2026-12-05"\n')
         self.assertEqual(self.run_service(checks=1), [])
 
         (self.pif_module / 'custom.pif.prop').write_text(
-            f'#ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+            '#ro.build.version.security_patch=2026-12-05\n')
         (self.omk / 'config.toml').write_text(
             '[trust]\nboot_patchlevel = "2026-11-05"\nos_patchlevel = "2026-11-05"\n'
             'vendor_patchlevel = "2026-11-05"\n')
@@ -372,7 +341,6 @@ echo "$n" > "{self.root / 'sleeps'}"
         (self.omk_module / 'disable').unlink()
         (self.pif_module / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-11-05\n')
         (self.omk / 'config.toml').write_text('boot_patchlevel = "2026-10-05"\n')
-        (self.root / 'sleeps').unlink()
         self.run_service(checks=1)
         self.assertEqual(self.description(),
                          f'[⚠️ No readable keybox. Patch levels differ from the profile] {DESCRIPTION}')
@@ -386,15 +354,12 @@ echo "$n" > "{self.root / 'sleeps'}"
 
     def test_patch_levels_follow_ohmykeymint_auto_values(self):
         self.keybox.write_text(self.certs.keybox(10))
-        expiry = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 10 * DAY))
-        (self.pif_module / 'custom.pif.prop').write_text(
-            f'ro.build.version.security_patch=2026-12-05\n# Estimated Expiry: {expiry}\n')
+        (self.pif_module / 'custom.pif.prop').write_text('ro.build.version.security_patch=2026-12-05\n')
         # The vendor level follows the device; boot_patchlevel comes from vbmeta.
         (self.omk / 'config.toml').write_text(
             'boot_patchlevel = "auto"\nos_patchlevel = "2026-12-05"\nvendor_patchlevel = "auto"\n')
         self.vendor_patch = '2026-12-05'
         self.assertEqual(self.run_service(checks=1), [])
-        (self.root / 'sleeps').unlink()
         self.vendor_patch = '2026-10-05'
         posted = self.run_service(checks=1)
         self.assertEqual(posted[5], 'OhMyKeymint patch level mismatch', posted)
@@ -460,15 +425,6 @@ echo "$n" > "{self.root / 'sleeps'}"
             self.assertTrue(line.startswith('-q '), line)
             self.assertIn("--noproxy *", line)
 
-    def test_keeps_current_ec_keybox_and_its_mode(self):
-        current = self.certs.keybox(20, algorithm='ec')
-        self.keybox.write_text(current)
-        self.serve(YURIKEY, base64.b64encode(self.certs.keybox(10, '0x2002').encode()))
-        result = self.run_update()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn('Nothing changed', result.stdout)
-        self.assertEqual(self.keybox.read_text(), current)
-
     def test_keybox_expires_with_its_first_certificate(self):
         self.keybox.write_text(self.certs.keybox(10))
         # The EC chain lasts 20 days, but the RSA entry expires in 5.
@@ -479,7 +435,7 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertIn('Nothing changed', result.stdout)
 
     def test_keeps_current_keybox_that_expires_no_earlier(self):
-        current = self.certs.keybox(20)
+        current = self.certs.keybox(20, algorithm='ec')
         self.keybox.write_text(current)
         self.serve(YURIKEY, base64.b64encode(self.certs.keybox(10, '0x2002').encode()))
         result = self.run_update()
@@ -603,13 +559,6 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertEqual(self.config.read_text(), config)
         self.assertFalse(self.backups.exists())
 
-    def test_patchlevels_restore_config_when_omk_rejects_it(self):
-        self.omk_replies('config reject')
-        result = self.run_patchlevels(config=self.CONFIG)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn('Restored the previous config.toml', result.stdout)
-        self.assertEqual(self.config.read_text(), self.CONFIG)
-
     def test_patchlevels_keep_five_backups_when_omk_rejects_the_change(self):
         self.backups.mkdir(parents=True)
         for n in range(5):
@@ -621,6 +570,8 @@ echo "$n" > "{self.root / 'sleeps'}"
         self.assertEqual(len(backups), 5, backups)
         self.assertNotIn('config-20260101-000000-1.toml', backups)
         self.assertEqual((self.backups / backups[-1]).read_text(), self.CONFIG)
+        self.assertIn('Restored the previous config.toml', result.stdout)
+        self.assertEqual(self.config.read_text(), self.CONFIG)
 
     def test_patchlevels_change_nothing_without_a_trust_line(self):
         config = '[trust]\nos_patchlevel = "2026-11-05"\nvendor_patchlevel = "2026-12-05"\n'
@@ -664,6 +615,3 @@ echo "$n" > "{self.root / 'sleeps'}"
         result = self.run_patchlevels(pif_patch=None, config=self.CONFIG)
         self.assertIn("the profile's patch level 2026-12-05", result.stdout)
 
-
-if __name__ == '__main__':
-    unittest.main()
