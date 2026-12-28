@@ -33,7 +33,6 @@ fail() {
     echo "  [FAIL] $*"
     FAILS=$((FAILS + 1))
 }
-# Indented second line of a check.
 hint() { echo "         $*"; }
 
 enabled() {
@@ -141,11 +140,7 @@ check_gmscore() {
         ok "GmsCore is a privileged app"
     else
         fail "GmsCore is a normal app, so DroidGuard gets only MEETS_BASIC_INTEGRITY."
-        hint "Flash this module again while GmsCore is installed. See \"microG as a privileged app\"."
-    fi
-    # shellcheck disable=SC2009 # pgrep cannot print SELinux contexts
-    if ps -AZ 2>/dev/null | grep ' com\.google\.android\.gms' | grep -q untrusted_app; then
-        fail "GmsCore runs in the untrusted_app SELinux domain. Reboot after you flash this module."
+        hint "Flash this module again while GmsCore is installed, then reboot. See \"microG as a privileged app\"."
     fi
     if grep -q 'name="droidguard_block_hw_attestation" value="true"' "$MICROG_PREFS" 2>/dev/null; then
         fail "microG blocks hardware attestation."
@@ -161,7 +156,7 @@ check_attestation() {
     for id in $ZYGISK_MODULES; do
         ! enabled "$id" || zygisk="$zygisk $id"
     done
-    if [ -z "$zygisk" ] && command -v magisk > /dev/null &&
+    if [ -z "$zygisk" ] &&
         magisk --sqlite "SELECT value FROM settings WHERE key='zygisk'" 2>/dev/null | grep -q 'value=1'; then
         zygisk=" Magisk"
     fi
@@ -246,7 +241,7 @@ check_attestation() {
     fi
 
     [ -s "$OMK_DIR/keybox.xml" ] || fail "OhMyKeymint has no keybox.xml. See \"Keybox\" in the README."
-    ! enabled omk_keybox_updater || report_status omk_keybox_updater "Keybox updater: " || :
+    ! enabled omk_keybox_updater || report_status omk_keybox_updater "Keybox updater: "
 }
 
 check_privacy_filter() {

@@ -1,4 +1,0 @@
-build-module.sh copies your official Google-signed Play Store APK here as
-FakeStore.apk and removes this file from the built ZIP.
-
-Do not commit or redistribute Google's APK.
