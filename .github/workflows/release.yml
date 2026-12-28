@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   checks:
+    # A branch can have the name of a tag.
+    if: github.ref_type == 'tag'
     uses: ./.github/workflows/checks.yml
 
   release:
