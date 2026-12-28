@@ -21,7 +21,7 @@ After boot, the module checks the current keybox in the background and posts a n
 
 To check for revocation, the module downloads Google's revocation list after boot and then once a day, retrying when the download fails. It keeps the last list in `/data/adb/omk_keybox_updater/`. The background check never changes the keybox; you still update it yourself.
 
-If [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) is enabled, the module also reads the estimated expiry that `autopif4.sh` writes into `custom.pif.prop`. It posts a notification three days before that date and another one on or after that date. Tap Play Integrity Fork's Action button to generate a new profile, unless you pinned a different device fingerprint in `custom.pif.prop`, because the Action button overwrites it (see [Only `MEETS_BASIC_INTEGRITY`](../../README.md#only-meets_basic_integrity)). The date is an estimate, so the profile can stop working earlier or later. This check works without OhMyKeymint and changes nothing.
+If [Play Integrity Fork](https://github.com/osm0sis/PlayIntegrityFork) is enabled, the module also reads the estimated expiry that `autopif4.sh` writes into `custom.pif.prop`. It posts a notification three days before that date and another one on or after that date. Tap Play Integrity Fork's Action button to generate a new profile, unless you pinned a different device fingerprint in `custom.pif.prop`, because the Action button overwrites it (see [Only `MEETS_BASIC_INTEGRITY`](../../README.md#only-meets_basic_integrity)). The date is an estimate, so the profile can stop working earlier or later. This check works without OhMyKeymint.
 
 When both OhMyKeymint and Play Integrity Fork are enabled and `custom.pif.prop` sets `ro.build.version.security_patch`, the module also notifies you if `boot_patchlevel`, `os_patchlevel`, or `vendor_patchlevel` in `/data/misc/keystore/omk/config.toml` does not match it. Tap the Action button to [set them](#patch-levels).
 
@@ -59,7 +59,7 @@ OhMyKeymint's `boot_patchlevel`, `os_patchlevel`, and `vendor_patchlevel` must m
 
 It copies `config.toml` to `/data/adb/omk_keybox_updater/backups/` first and keeps the five newest copies. The file also holds OhMyKeymint's secrets, so only root can read them. It changes only those three lines in `[trust]`, then renames the new file into place in one step with the old file's owner, mode, and SELinux label. OhMyKeymint usually applies new patch levels without a reboot. If its log says that other `[trust]` settings changed too, the new patch levels apply after a reboot. If it logs nothing within 15 seconds, the module keeps the new file and asks you to check `keymint.log`. If its log reports that it could not apply them, the module restores the previous file, since OhMyKeymint would not start with it.
 
-The Action button also installs a newer public keybox when one is available, and each keybox change deletes the app keys tied to the old keybox. To set only the patch levels, run `patchlevels.sh` from a root shell.
+To set only the patch levels, run `patchlevels.sh` from a root shell. The Action button can also install a newer keybox.
 
 ## Install and rollback
 
@@ -75,7 +75,7 @@ It writes the new keybox under a temporary name in OhMyKeymint's folder, sets th
 
 These are public keyboxes, leaked keys that many devices share. Google revokes them sooner or later, and it can stop trusting one without listing it as revoked. The module cannot detect that case. If the verdict stays at `MEETS_BASIC_INTEGRITY` with a valid keybox, see the [main README](../../README.md#only-meets_basic_integrity).
 
-The sources often carry the same key. On 2026-11-12, Yurikey and Integrity-Box both served `Yurikey68`. When no source has a newer keybox, the module keeps the current one.
+The sources often carry the same key. When no source has a newer keybox, the module keeps the current one.
 
 ## Uninstall
 

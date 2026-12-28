@@ -11,8 +11,7 @@ LOG="/data/adb/playstore_base-postfs.log"
 # On tmpfs, so it only describes the current boot.
 MOUNTED="/dev/playstore_base.mounted"
 
-echo "=== playstore_base post-fs-data ===" > "$LOG"
-date >> "$LOG"
+date > "$LOG"
 
 # On ROMs without FakeStore, customize.sh moved the APK to Phonesky/. The root
 # manager adds it as a new system app, so there is nothing to replace, and no
@@ -34,10 +33,6 @@ invalidate_package_cache() {
 [ -f "$STATE" ] || invalidate_package_cache "not yet initialized"
 
 bind() {
-    if [ ! -f "$1" ]; then
-        echo "ERROR: missing $1"
-        return 1
-    fi
     chcon u:object_r:system_file:s0 "$1"
     echo "Binding $1 -> $2"
     mount -o bind "$1" "$2"

@@ -19,7 +19,7 @@ def git(root, *args):
 
 class UpdateXrayTests(unittest.TestCase):
     def setUp(self):
-        work = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
+        work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name) / 'repo'
         shutil.copytree(ROOT / MODULE, self.root / MODULE)
@@ -108,7 +108,3 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('does not match', result.stderr)
         self.assertTrue(self.unchanged())
-
-
-if __name__ == '__main__':
-    unittest.main()

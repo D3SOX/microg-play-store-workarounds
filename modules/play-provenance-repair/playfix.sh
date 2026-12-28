@@ -14,20 +14,14 @@ fail() {
     exit 1
 }
 
+# SESSION is set only while a repair has an open install session.
 cleanup_session() {
-    if [ -n "${SESSION:-}" ]; then
-        PLAY_UID="$(get_play_uid 2>/dev/null || true)"
-        if [ -n "$PLAY_UID" ]; then
-            su "$PLAY_UID" -c "cmd package install-abandon '$SESSION'" >/dev/null 2>&1 || true
-        fi
-        SESSION=""
-    fi
+    [ -z "$SESSION" ] || su "$PLAY_UID" -c "cmd package install-abandon '$SESSION'" >/dev/null 2>&1
 }
 
 trap cleanup_session EXIT
 trap 'exit 130' INT TERM
 
-# Takes the optional user argument of a command. Defaults to the main user.
 set_user() {
     # Android reads 010 as user 10, but its data is in /data/user/10.
     case "${1:-0}" in
@@ -42,19 +36,6 @@ user_unlocked() {
     am get-started-user-state "$USER_ID" 2>/dev/null | grep -q RUNNING_UNLOCKED
 }
 
-validate_pkg() {
-    PKG="$1"
-    case "$PKG" in
-        ""|*[!A-Za-z0-9._]*)
-            fail "Invalid package name: $PKG"
-            ;;
-    esac
-}
-
-package_exists() {
-    pm path --user "$USER_ID" "$1" 2>/dev/null | grep -q '^package:'
-}
-
 get_play_uid() {
     cmd package list packages -U --user "$USER_ID" 2>/dev/null |
         sed -n "s/^package:${PLAY_PKG} uid:\([0-9][0-9]*\).*/\1/p" |
@@ -62,8 +43,7 @@ get_play_uid() {
 }
 
 field_from_dump() {
-    KEY="$1"
-    sed -n "s/^[[:space:]]*${KEY}=//p" | head -n1
+    sed -n "s/^[[:space:]]*$1=//p" | head -n1
 }
 
 # Feed potentially large dumps through stdin: external printf hits Android's
@@ -79,7 +59,6 @@ pairip_detected() {
 }
 
 find_efuse_file() {
-    PKG="$1"
     PREFDIR="/data/user/${USER_ID}/${PKG}/shared_prefs"
     # The app owns this directory. Never follow its symlinks as root.
     [ -d "$PREFDIR" ] && [ ! -L "$PREFDIR" ] || return 1
@@ -116,10 +95,6 @@ read_package_dump() {
 }
 
 inspect_pkg() {
-    PKG="$1"
-    validate_pkg "$PKG"
-    package_exists "$PKG" || fail "Package is not installed for user $USER_ID: $PKG"
-
     read_package_dump || return 1
 
     INSTALLER_UID="$(print_dump | field_from_dump installerPackageUid)"
@@ -128,12 +103,6 @@ inspect_pkg() {
     VERSION_NAME="$(print_dump | field_from_dump versionName)"
     VERSION_CODE="$(print_dump | sed -n 's/^[[:space:]]*versionCode=\([^[:space:]]*\).*/\1/p' | head -n1)"
 
-    [ -n "$INSTALLER_UID" ] || INSTALLER_UID="?"
-    [ -n "$ORIGINATING" ] || ORIGINATING="?"
-    [ -n "$PACKAGE_SOURCE" ] || PACKAGE_SOURCE="?"
-    [ -n "$VERSION_NAME" ] || VERSION_NAME="?"
-    [ -n "$VERSION_CODE" ] || VERSION_CODE="?"
-
     if pairip_detected; then
         PAIRIP="true"
     else
@@ -141,7 +110,7 @@ inspect_pkg() {
     fi
 
     if user_unlocked; then
-        EFUSE_FILE="$(find_efuse_file "$PKG" 2>/dev/null || true)"
+        EFUSE_FILE="$(find_efuse_file)"
         EFUSE_STATE="$(get_efuse_state "$EFUSE_FILE")"
     else
         EFUSE_FILE=""
@@ -163,11 +132,6 @@ inspect_pkg() {
 }
 
 repair_pkg() {
-    PKG="$1"
-    validate_pkg "$PKG"
-    package_exists "$PKG" || fail "Package is not installed for user $USER_ID: $PKG"
-    [ "$PKG" != "$PLAY_PKG" ] || fail "Refusing to modify the Play Store package itself."
-
     PLAY_UID="$(get_play_uid)"
     [ -n "$PLAY_UID" ] || fail "Could not determine the Play Store UID of user $USER_ID."
 
@@ -189,15 +153,15 @@ repair_pkg() {
 
     read_package_dump || return 1
 
-    say "installerPackageName=${INSTALLER:-null}"
-    say "initiatingPackageName=${INITIATING:-null}"
+    say "installerPackageName=$INSTALLER"
+    say "initiatingPackageName=$INITIATING"
 
     if [ "$INSTALLER" = "$PLAY_PKG" ] && [ "$INITIATING" = "$PLAY_PKG" ]; then
         say
         say "PackageManager provenance is already fully attributed to Google Play."
         say "No in-place reinstall is needed."
-        am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1 || true
-        am force-stop --user "$USER_ID" "$PLAY_PKG" >/dev/null 2>&1 || true
+        am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1
+        am force-stop --user "$USER_ID" "$PLAY_PKG" >/dev/null 2>&1
         say "SUCCESS"
         return 0
     fi
@@ -219,29 +183,14 @@ repair_pkg() {
     [ -n "$SESSION" ] || fail "Could not parse the install session ID."
     say "Session: $SESSION"
 
-    # Opening the session once prepares its vmdl staging directory.
-    # A zero-byte probe is sufficient; it is not used as an APK.
-    cmd package install-write "$SESSION" probe /dev/null >/dev/null 2>&1 || true
-    sleep 1
-
-    STAGE="$(
-        find /data/app -maxdepth 1 -type d -name "vmdl${SESSION}.tmp" -print -quit 2>/dev/null
-    )"
-    [ -n "$STAGE" ] || fail "Could not locate the PackageInstaller staging directory."
-
-    say "Stage: $STAGE"
     say
     say "[3/4] Copying the currently installed APKs..."
 
     for APK in $APKS; do
         NAME="$(basename "$APK")"
         say "  $NAME"
-        cp "$APK" "$STAGE/$NAME" || fail "Failed to copy $NAME"
+        OUT="$(cmd package install-write "$SESSION" "$NAME" "$APK" 2>&1)" || fail "Failed to copy $NAME: $OUT"
     done
-
-    chown 1000:1000 "$STAGE"/*.apk || fail "Failed to set staged APK ownership"
-    chmod 0644 "$STAGE"/*.apk || fail "Failed to set staged APK permissions"
-    restorecon -RF "$STAGE" >/dev/null 2>&1 || true
 
     say
     say "[4/4] Committing as Google Play..."
@@ -256,21 +205,17 @@ repair_pkg() {
 
     # Session has been consumed successfully; do not abandon it in the trap.
     SESSION=""
-    sleep 2
 
-    am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1 || true
-    am force-stop --user "$USER_ID" "$PLAY_PKG" >/dev/null 2>&1 || true
+    am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1
+    am force-stop --user "$USER_ID" "$PLAY_PKG" >/dev/null 2>&1
 
     say
     say "reinstallCompleted=true"
     say "Final install source:"
-    if ! INFO="$(inspect_pkg "$PKG")"; then
+    if ! inspect_pkg; then
         say "WARNING: Reinstall succeeded; package metadata verification failed. Refresh inspection before retrying repair."
         return 3
     fi
-    say "$INFO"
-    INSTALLER="$(printf '%s\n' "$INFO" | field_from_dump installerPackageName)"
-    INITIATING="$(printf '%s\n' "$INFO" | field_from_dump initiatingPackageName)"
 
     say
     if [ "$INSTALLER" = "$PLAY_PKG" ] && [ "$INITIATING" = "$PLAY_PKG" ]; then
@@ -281,25 +226,7 @@ repair_pkg() {
     fi
 }
 
-# Run "$@" into a new, randomly named file next to $EFUSE_FILE, then rename it
-# into place. Staying in the same directory keeps the move a rename: across
-# encryption policies mv would fall back to a copy that follows symlinks.
-replace_pref() {
-    TMP="$(mktemp -p "$(dirname "$EFUSE_FILE")" .playfix.XXXXXX)" || return 1
-    if "$@" > "$TMP" && chown "$OWNER" "$TMP" && chmod "$MODE" "$TMP" &&
-        mv -f "$TMP" "$EFUSE_FILE"; then
-        restorecon "$EFUSE_FILE" >/dev/null 2>&1 || true
-        return 0
-    fi
-    rm -f "$TMP"
-    return 1
-}
-
 clear_efuse() {
-    PKG="$1"
-    validate_pkg "$PKG"
-    package_exists "$PKG" || fail "Package is not installed for user $USER_ID: $PKG"
-    [ "$PKG" != "$PLAY_PKG" ] || fail "Refusing to modify the Play Store package itself."
     user_unlocked || fail "User $USER_ID is locked. Unlock it, then try again."
 
     read_package_dump || return 1
@@ -311,7 +238,7 @@ clear_efuse() {
         fail "PAIRIP/Google Play protection was not detected for this package. Refusing generic preference editing."
 
     check_efuse_true() {
-        EFUSE_FILE="$(find_efuse_file "$PKG" 2>/dev/null || true)"
+        EFUSE_FILE="$(find_efuse_file)"
         [ -n "$EFUSE_FILE" ] || fail "No eFuse preference was found for this package."
         STATE="$(get_efuse_state "$EFUSE_FILE")"
         [ "$STATE" = "true" ] || fail "eFuse is not currently true (state: $STATE)."
@@ -320,7 +247,7 @@ clear_efuse() {
     # Check before stopping the app, then again once it is stopped, so it
     # cannot swap its files for symlinks between these checks and the write.
     check_efuse_true
-    am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1 || true
+    am force-stop --user "$USER_ID" "$PKG" >/dev/null 2>&1
     check_efuse_true
 
     say "Package: $PKG"
@@ -331,7 +258,6 @@ clear_efuse() {
     say "Clearing stale eFuse flag..."
 
     # Keep the backup out of the app's reach and edit from that snapshot.
-    [ ! -L "$EFUSE_FILE" ] || fail "Refusing to edit a symlinked preference file."
     OWNER="$(stat -c '%u:%g' "$EFUSE_FILE")" || fail "Could not read preference file owner"
     MODE="$(stat -c '%a' "$EFUSE_FILE")" || fail "Could not read preference file mode"
     mkdir -p "$BACKUP_DIR" || fail "Could not create $BACKUP_DIR"
@@ -340,15 +266,16 @@ clear_efuse() {
     cp "$EFUSE_FILE" "$BACKUP" || fail "Could not create backup: $BACKUP"
     [ "$(get_efuse_state "$BACKUP")" = "true" ] || fail "Preference changed while creating the backup."
 
-    if ! replace_pref sed 's/<boolean name="eFuse" value="true"/<boolean name="eFuse" value="false"/' "$BACKUP"; then
+    # Write to a new, randomly named file and rename it into place. Staying in the
+    # same directory keeps the move a rename: across encryption policies mv would
+    # fall back to a copy that follows symlinks.
+    TMP="$(mktemp -p "${EFUSE_FILE%/*}" .playfix.XXXXXX)" || fail "Could not create a file for the edited preference"
+    if ! { sed 's/<boolean name="eFuse" value="true"/<boolean name="eFuse" value="false"/' "$BACKUP" > "$TMP" &&
+        chown "$OWNER" "$TMP" && chmod "$MODE" "$TMP" && mv -f "$TMP" "$EFUSE_FILE"; }; then
+        rm -f "$TMP"
         fail "Failed to write edited preference"
     fi
-
-    NEW_STATE="$(get_efuse_state "$EFUSE_FILE")"
-    if [ "$NEW_STATE" != "false" ]; then
-        replace_pref cat "$BACKUP" || true
-        fail "Verification failed; original preference restored."
-    fi
+    restorecon "$EFUSE_FILE" >/dev/null 2>&1
 
     say "New eFuse: false"
     say "Backup: $BACKUP"
@@ -377,10 +304,18 @@ case "$ACTION" in
     inspect|repair|clear-efuse)
         [ $# -eq 1 ] || [ $# -eq 2 ] || fail "Usage: $0 $ACTION PACKAGE [USER]"
         set_user "${2:-}"
+        PKG="$1"
+        case "$PKG" in
+            ""|*[!A-Za-z0-9._]*) fail "Invalid package name: $PKG" ;;
+        esac
+        [ "$ACTION" = inspect ] || [ "$PKG" != "$PLAY_PKG" ] ||
+            fail "Refusing to modify the Play Store package itself."
+        pm path --user "$USER_ID" "$PKG" 2>/dev/null | grep -q '^package:' ||
+            fail "Package is not installed for user $USER_ID: $PKG"
         case "$ACTION" in
-            inspect) inspect_pkg "$1" ;;
-            repair) repair_pkg "$1" ;;
-            clear-efuse) clear_efuse "$1" ;;
+            inspect) inspect_pkg ;;
+            repair) repair_pkg ;;
+            clear-efuse) clear_efuse ;;
         esac
         ;;
     play-uid)

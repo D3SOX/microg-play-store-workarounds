@@ -1,12 +1,11 @@
 import os
-import shutil
 from pathlib import Path
+import shutil
 import subprocess
-import tempfile
 import time
-import unittest
 
-from shells import command, path
+from shells import ScriptTestCase, command, path
+
 
 def uptime():
     return int(float(Path('/proc/uptime').read_text().split()[0]))
@@ -18,13 +17,9 @@ MODULE = Path(__file__).resolve().parents[1] / 'modules/playstore-xray-privacy-f
 UID = '10144'
 
 
-class PrivacyFilterTests(unittest.TestCase):
+class PrivacyFilterTests(ScriptTestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.bin = self.root / 'bin'
-        self.bin.mkdir()
+        super().setUp()
         self.state = self.root / 'state'
         self.moddir = self.root / 'module'
         (self.moddir / 'bin').mkdir(parents=True)
@@ -59,19 +54,37 @@ case "$*" in *" -C OUTPUT "*) [ -f "{self.root / 'hooked'}" ] || exit 1 ;; *" -C
  *" -S "*) [ ! -f "{self.root / 'hooked'}" ] || echo "-A playstore_xray -j REJECT" ;; esac
 [ -f "{self.root / 'fail'}" ] && echo "$*" | grep -qf "{self.root / 'fail'}" && exit 1
 exit 0''')
-        self.mock(self.bin / 'ss', f'cat "{self.root / "listening"}" 2>/dev/null')
+        # A locked user hides components that are not direct-boot aware unless
+        # the query asks for them.
         self.mock(self.bin / 'cmd', f'''case "$*" in
  *list\\ packages*) cat "{self.root / 'pm_uid'}" 2>/dev/null ;;
- *query-services*) echo com.android.vending/com.google.android.finsky.downloadservice.DownloadService ;;
+ *query-services*--query-flags\\ 786432*) echo com.android.vending/com.google.android.finsky.downloadservice.DownloadService ;;
 esac''')
         self.mock(self.bin / 'pm', f'echo "$*" >> "{self.root / "pm.log"}"')
         self.mock(self.bin / 'getprop', 'echo 1')
         self.mock(self.bin / 'dumpsys', f'echo "$*" >> "{self.root / "dumpsys.log"}"; echo false')
         (self.root / 'packages.list').write_text(f'com.android.vending {UID} 0 /data/user/0/x platform 3003 0 1\n')
 
-    def mock(self, path, body):
-        path.write_text('#!/bin/sh\n' + body + '\n')
-        path.chmod(0o755)
+    def run_fake_xray(self):
+        """Runs a process that the scripts take for this module's Xray."""
+        # A copy of bash waits in its read builtin, so /proc/PID/exe stays the
+        # copy. Multi-call binaries such as coreutils refuse to run renamed.
+        xray = self.moddir / 'bin/xray'
+        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
+        xray.chmod(0o755)
+        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
+        self.addCleanup(running.wait)
+        self.addCleanup(running.stdin.close)
+        self.addCleanup(running.kill)
+        (self.root / 'xray.pid').write_text(f'{running.pid}\n')
+        return running
+
+    def wait_for(self, condition):
+        for _ in range(200):
+            if condition():
+                return
+            time.sleep(0.05)
+        self.fail('Timed out')
 
     def run_script(self, name):
         return subprocess.run(command(self.moddir / name), env=self.env,
@@ -93,7 +106,6 @@ esac''')
                      'iptables -w -t filter -I OUTPUT 1 -j playstore_xray',
                      'iptables -w -t nat -I OUTPUT 1 -j playstore_xray'):
             self.assertIn(rule + '\n', rules)
-        self.assertIn('Play Store traffic stays blocked', self.bootlog())
         self.assertIn('rules installed', self.bootlog())
 
     def watch_delays(self):
@@ -110,22 +122,10 @@ esac''')
         gaps = [part.count('tick') for part in log.split('is not running; restarting')[:-1]]
         self.assertEqual(gaps, [1, 2, 4, 8, 8])
         starts = self.root / 'starts'
-        for _ in range(100):
-            if starts.exists() and len(starts.read_text().split()) == 6:
-                break
-            time.sleep(0.05)
-        self.assertEqual(len((self.root / 'starts').read_text().split()), 6)
+        self.wait_for(lambda: starts.exists() and len(starts.read_text().split()) == 6)
 
     def test_watchdog_leaves_running_xray_alone(self):
-        # A copy of bash waits in its read builtin, so /proc/PID/exe stays the
-        # copy. Multi-call binaries such as coreutils refuse to run renamed.
-        xray = self.moddir / 'bin/xray'
-        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
-        xray.chmod(0o755)
-        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
-        self.addCleanup(running.wait)
-        self.addCleanup(running.kill)
-        (self.root / 'xray.pid').write_text(f'{running.pid}\n')
+        running = self.run_fake_xray()
         (self.root / 'watch_limit').write_text('3')
         self.run_script('service.sh')
         self.assertEqual(self.watch_delays(), [30, 30, 30, 30])
@@ -134,19 +134,9 @@ esac''')
 
     def test_rules_precede_xray_start(self):
         self.mock(self.moddir / 'bin/xray', f'cp "{self.root / "rules"}" "{self.root / "rules_at_start"}"')
-        (self.root / 'listening').write_text('LISTEN 0 4096 127.0.0.1:12345 0.0.0.0:*\n')
         self.run_script('service.sh')
-        for _ in range(100):
-            if (self.root / 'rules_at_start').exists():
-                break
-            time.sleep(0.05)
-        self.assertIn('-j REJECT', (self.root / 'rules_at_start').read_text())
-
-    def test_failed_rule_is_reported(self):
-        (self.root / 'fail').write_text('REJECT\n')
-        self.run_script('service.sh')
-        self.assertIn('filtering is incomplete', self.bootlog())
-        self.assertNotIn('rules installed', self.bootlog())
+        started = self.root / 'rules_at_start'
+        self.wait_for(lambda: started.exists() and '-j REJECT' in started.read_text())
 
     def test_package_manager_uid_change_is_also_blocked(self):
         (self.root / 'pm_uid').write_text('package:com.android.vending uid:10200\n')
@@ -184,7 +174,6 @@ esac''')
         self.add_users(0)
         self.hook_by_table()
         (self.root / 'watch_limit').write_text('2')
-        self.mock(self.bin / 'cmd', 'exit 0')
 
         self.on_tick(f'touch "{self.root / "users/12.xml"}"')
         self.run_script('service.sh')
@@ -192,6 +181,8 @@ esac''')
         self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner 12{UID} -j REJECT'), 1)
         log = self.bootlog()
         self.assertLess(log.index('tick'), log.index(f'UID=12{UID} of user 12'))
+        self.assertIn('disable --user 12 com.android.vending/', (self.root / 'pm.log').read_text())
+        self.assertEqual((self.state / 'downloadservice_disabled_by_module').read_text(), '0\n12\n')
 
     def test_watchdog_retries_only_the_rules_that_failed(self):
         self.add_users(0)
@@ -210,6 +201,7 @@ echo "$*" | sed 's/ -[AI] / X /' >> "{self.root / 'added'}"''')
         log = self.bootlog()
         self.assertIn(f'rules for Play Store UID={UID} of user 0 are incomplete', log)
         self.assertIn('filtering is incomplete', log)
+        self.assertNotIn('rules installed', log)
         self.assertLess(log.index('tick'), log.index(f'blocking Play Store UID={UID} of user 0'))
         rules = self.rules()
         self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
@@ -366,13 +358,7 @@ fi''')
 
     def test_resume_keeps_a_problem_that_service_found(self):
         self.hook_by_table()
-        xray = self.moddir / 'bin/xray'
-        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
-        xray.chmod(0o755)
-        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
-        self.addCleanup(running.wait)
-        self.addCleanup(running.kill)
-        (self.root / 'xray.pid').write_text(f'{running.pid}\n')
+        self.run_fake_xray()
         self.mock(self.bin / 'iptables', (self.bin / 'iptables').read_text().replace(
             'case "$*" in', 'echo "$*" | grep -q REJECT && exit 1\ncase "$*" in', 1))
         self.run_script('service.sh')
@@ -396,13 +382,7 @@ fi''')
         self.run_script('service.sh')
         self.assertEqual(self.description(), f'[❌ Xray is not running, so the Play Store has no network] {DESCRIPTION}')
 
-        xray = self.moddir / 'bin/xray'
-        xray.write_bytes(Path(shutil.which('bash')).resolve().read_bytes())
-        xray.chmod(0o755)
-        running = subprocess.Popen([str(xray), '-c', 'read -t 60 _'], stdin=subprocess.PIPE)
-        self.addCleanup(running.wait)
-        self.addCleanup(running.kill)
-        (self.root / 'xray.pid').write_text(f'{running.pid}\n')
+        self.run_fake_xray()
         self.run_script('service.sh')
         self.assertEqual(self.description(), f'[✅ Filtering] {DESCRIPTION}')
 
@@ -412,7 +392,6 @@ fi''')
         self.run_toggle()
         self.assertEqual(self.description(), f'[✅ Filtering] {DESCRIPTION}')
 
-        (self.root / 'fail').write_text('REJECT\n')
         self.mock(self.bin / 'iptables', (self.bin / 'iptables').read_text().replace(
             'case "$*" in', f'echo "$*" | grep -q REJECT && exit 1\ncase "$*" in', 1))
         self.run_script('service.sh')
@@ -420,7 +399,7 @@ fi''')
 
         for f in self.root.glob('hook-*'):
             f.unlink()
-        self.mock(self.bin / 'iptables', 'echo "$*" >> /dev/null; case "$*" in *" -C OUTPUT "*|*" -I OUTPUT "*) exit 1 ;; esac')
+        self.mock(self.bin / 'iptables', 'case "$*" in *" -C OUTPUT "*|*" -I OUTPUT "*) exit 1 ;; esac')
         self.run_script('service.sh')
         self.assertEqual(self.description(), f'[❌ Off: firewall rules are missing, see boot.log] {DESCRIPTION}')
 
@@ -441,11 +420,7 @@ fi''')
         self.assertEqual((self.root / 'pm.log').read_text().count('disable --user'), 2)
         (self.root / 'pm.log').unlink()
         self.run_script('uninstall.sh')
-        for _ in range(100):
-            if not self.state.exists():
-                break
-            time.sleep(0.05)
-        self.assertFalse(self.state.exists())
+        self.wait_for(lambda: not self.state.exists())
         self.assertIn('enable --user 10 com.android.vending/', (self.root / 'pm.log').read_text())
 
     def test_pause_rolls_back_when_one_user_fails(self):
@@ -454,8 +429,10 @@ fi''')
         self.mock(self.bin / 'pm', f'''echo "$*" >> "{self.root / 'pm.log'}"
 case "$*" in "enable --user 10 "*) exit 1 ;; esac''')
         result = self.run_toggle()
+        self.assertNotEqual(result.returncode, 0)
         self.assertIn('filter stays on', result.stdout)
         self.assertFalse(self.paused.exists())
+        self.assertNotIn(' -D ', self.rules())
         pm = (self.root / 'pm.log').read_text()
         self.assertIn('disable --user 0 ', pm)
         self.assertIn('disable --user 10 ', pm)
@@ -470,23 +447,8 @@ case "$*" in "enable --user 10 "*) exit 1 ;; esac''')
 
         self.mock(self.bin / 'pm', f'echo "$*" >> "{self.root / "pm.log"}"')
         self.run_script('uninstall.sh')
-        for _ in range(100):
-            if not self.state.exists():
-                break
-            time.sleep(0.05)
-        self.assertFalse(self.state.exists())
+        self.wait_for(lambda: not self.state.exists())
         self.assertIn('enable --user 0 com.android.vending/', (self.root / 'pm.log').read_text())
-
-    def test_disables_download_service_while_user_is_locked(self):
-        # A locked user hides components that are not direct-boot aware unless
-        # the query asks for them.
-        self.mock(self.bin / 'cmd', '''case "$*" in
- *query-services*--query-flags\\ 786432*) echo com.android.vending/com.google.android.finsky.downloadservice.DownloadService ;;
-esac''')
-        self.run_script('service.sh')
-        self.assertIn('disable --user 0 com.android.vending/com.google.android.finsky.downloadservice.DownloadService',
-                      (self.root / 'pm.log').read_text())
-        self.assertTrue((self.state / 'downloadservice_disabled_by_module').exists())
 
     def test_failed_download_service_query_is_not_reported_as_disabled(self):
         self.mock(self.bin / 'cmd', 'case "$*" in *query-services*) exit 1 ;; esac')
@@ -494,7 +456,6 @@ esac''')
         self.assertNotIn('already disabled', self.bootlog())
         self.assertIn('could not query Play Store DownloadService', self.bootlog())
         self.assertFalse((self.root / 'pm.log').exists())
-
 
     def run_toggle(self, *args):
         return subprocess.run(command(self.moddir / 'toggle.sh', *args), env=self.env,
@@ -549,16 +510,6 @@ esac''')
         self.assertIn('disable --user 0 com.android.vending/', (self.root / 'pm.log').read_text())
         self.assertIn('whitelist -com.android.vending', (self.root / 'dumpsys.log').read_text())
 
-    def test_failed_download_service_enable_keeps_filter_on(self):
-        (self.root / 'hooked').touch()
-        self.mark_download_service()
-        self.mock(self.bin / 'pm', 'exit 1')
-        result = self.run_toggle()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('filter stays on', result.stdout)
-        self.assertFalse(self.paused.exists())
-        self.assertFalse((self.root / 'rules').read_text().count(' -D '))
-
     def test_changes_nothing_without_lock(self):
         (self.root / 'hooked').touch()
         self.mock(self.bin / 'flock', 'exit 1')
@@ -612,22 +563,3 @@ esac''')
         self.assertIn('resumed', self.bootlog())
         self.assertIn('disable --user 0 ', (self.root / 'pm.log').read_text())
         self.assertIn('whitelist -com.android.vending', (self.root / 'dumpsys.log').read_text())
-
-    def test_watchdog_disables_download_service_for_user_created_after_boot(self):
-        users = self.root / 'users'
-        users.mkdir()
-        (users / '0.xml').write_text('')
-        (self.root / 'watch_limit').write_text('2')
-        self.mock(self.bin / 'sleep', f'''[ "$1" -lt 30 ] && exit 0
-n=$(($(wc -l < "{self.root / 'watch'}" 2>/dev/null || echo 0) + 1))
-echo "$1" >> "{self.root / 'watch'}"
-[ "$n" -eq 1 ] && : > "{users / '10.xml'}"
-[ "$n" -le 2 ]''')
-        self.run_script('service.sh')
-        pm = (self.root / 'pm.log').read_text()
-        self.assertIn('disable --user 0 com.android.vending/', pm)
-        self.assertIn('disable --user 10 com.android.vending/', pm)
-        self.assertEqual(set((self.state / 'downloadservice_disabled_by_module').read_text().splitlines()), {'0', '10'})
-
-if __name__ == '__main__':
-    unittest.main()

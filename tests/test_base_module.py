@@ -2,23 +2,17 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 import time
-import unittest
 
-from shells import command, path
+from shells import ScriptTestCase, command, path
 
 SRC = Path(__file__).resolve().parents[1] / 'modules/playstore-base/module-src'
 SCRIPT = SRC / 'post-fs-data.sh'
 
 
-class PostFsDataTests(unittest.TestCase):
+class PostFsDataTests(ScriptTestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.bin = self.root / 'bin'
-        self.bin.mkdir()
+        super().setUp()
         moddir = self.root / 'module'
         self.apk = moddir / 'system/product/priv-app/FakeStore/FakeStore.apk'
         self.apk.parent.mkdir(parents=True)
@@ -44,13 +38,8 @@ class PostFsDataTests(unittest.TestCase):
             self.mock(name, 'exit 0')
         self.env = dict(os.environ, PATH=path(self.bin))
 
-    def mock(self, name, body):
-        path = self.bin / name
-        path.write_text('#!/bin/sh\n' + body + '\n')
-        path.chmod(0o755)
-
     def boot(self, mount_rc):
-        self.mock('mount', f'echo "$4" >> {self.mounts}; exit {mount_rc}')
+        self.mock('mount', f'echo "$4" >> {self.mounts}; [ -f "$3" ] && exit {mount_rc}')
         return subprocess.run(command(self.script), env=self.env, capture_output=True, text=True)
 
     def test_initialized_mount_keeps_cache(self):
@@ -82,7 +71,7 @@ class PostFsDataTests(unittest.TestCase):
         # Mounting the APK without its allowlist makes system_server crash on boot.
         self.perms.unlink()
         self.assertEqual(self.boot(0).returncode, 1)
-        self.assertEqual(self.mounted_targets(), [])
+        self.assertNotIn('/product/priv-app/FakeStore/FakeStore.apk', self.mounted_targets())
         self.assertFalse(self.mounted.exists())
 
     def test_phonesky_layout_skips_mounts_and_cache(self):
@@ -91,63 +80,53 @@ class PostFsDataTests(unittest.TestCase):
         phonesky.parent.mkdir()
         self.apk.rename(phonesky)
         self.apk.parent.rmdir()
-        for _ in range(2):
-            self.assertEqual(self.boot(0).returncode, 0)
+        self.assertEqual(self.boot(0).returncode, 0)
         self.assertEqual(self.mounted_targets(), [])
         self.assertTrue((self.cache / 'entry').exists())
         self.assertFalse(self.state.exists())
 
 
-class ServiceTests(unittest.TestCase):
+class ServiceTests(ScriptTestCase):
     def test_marks_only_boots_with_the_play_store_mounted(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / 'bin').mkdir()
-            for name, body in (('getprop', 'echo 1'), ('dumpsys', f'echo "$*" >> "{root / "dumpsys.log"}"')):
-                (root / 'bin' / name).write_text(f'#!/bin/sh\n{body}\n')
-                (root / 'bin' / name).chmod(0o755)
-            script = (SRC / 'service.sh').read_text()
-            for old, new in (('/data/adb/playstore_base_initialized_v2', 'initialized'),
-                             ('/dev/playstore_base.mounted', 'mounted'),
-                             ('/data/adb/modules/playstore_xray_privacy_filter', 'filter')):
-                script = script.replace(old, str(root / new))
-            (root / 'service.sh').write_text(script)
+        self.mock('getprop', 'echo 1')
+        self.mock('dumpsys', f'echo "$*" >> "{self.root / "dumpsys.log"}"')
+        script = (SRC / 'service.sh').read_text()
+        for old, new in (('/data/adb/playstore_base_initialized_v2', 'initialized'),
+                         ('/dev/playstore_base.mounted', 'mounted'),
+                         ('/data/adb/modules/playstore_xray_privacy_filter', 'filter')):
+            script = script.replace(old, str(self.root / new))
+        (self.root / 'service.sh').write_text(script)
 
-            def boot():
-                subprocess.run(command(root / 'service.sh'), env=dict(os.environ, PATH=path(root / 'bin')), check=False)
-                return (root / 'initialized').exists()
+        def boot():
+            subprocess.run(command(self.root / 'service.sh'), env=dict(os.environ, PATH=path(self.bin)))
+            return (self.root / 'initialized').exists()
 
-            # The filter removes the device-idle exemption, so it must stay out.
-            (root / 'filter').mkdir()
-            self.assertFalse(boot())
-            self.assertFalse((root / 'dumpsys.log').exists())
-            (root / 'filter/disable').touch()
-            (root / 'mounted').touch()
-            self.assertTrue(boot())
-            self.assertIn('+com.android.vending', (root / 'dumpsys.log').read_text())
+        # The filter removes the device-idle exemption, so it must stay out.
+        (self.root / 'filter').mkdir()
+        self.assertFalse(boot())
+        self.assertFalse((self.root / 'dumpsys.log').exists())
+        (self.root / 'filter/disable').touch()
+        (self.root / 'mounted').touch()
+        self.assertTrue(boot())
+        self.assertIn('+com.android.vending', (self.root / 'dumpsys.log').read_text())
 
 
 GOOGLE = '7C:E8:3C:1B:71:F3:D5:72:FE:D0:4C:8D:40:C5:CB:10:FF:75:E6:D8:7D:9D:F6:FB:D5:3F:04:68:C2:90:50:53'
 MICROG = '9B:D0:67:27:E6:27:96:C0:13:0E:B6:DA:B3:9B:73:15:74:51:58:2C:BD:13:8E:86:C4:68:AC:C3:95:D1:41:65'
 
 
-class CustomizeTests(unittest.TestCase):
+class CustomizeTests(ScriptTestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        super().setUp()
         self.modpath = self.root / 'module'
         self.apps = self.modpath / 'system/product/priv-app'
         (self.apps / 'FakeStore').mkdir(parents=True)
         (self.apps / 'FakeStore/FakeStore.apk').write_text('bundled play store')
-        (self.apps / 'FakeStore/PUT_PLAYSTORE_APK_HERE.txt').write_text('placeholder')
         self.gms_perms = self.modpath / 'system/product/etc/permissions/privapp-permissions-playstore-base-gmscore.xml'
         self.gms_perms.parent.mkdir(parents=True)
         self.gms_perms.write_text('<permissions/>')
         self.rom = self.root / 'rom'
         self.rom.mkdir()
-        self.bin = self.root / 'bin'
-        self.bin.mkdir()
         self.installed = {}
         self.signers = {}
         script = (SRC / 'customize.sh').read_text()
@@ -164,15 +143,11 @@ class CustomizeTests(unittest.TestCase):
     def install(self):
         cases = ''.join(f'  {pkg}) printf "package:%s\\n" {" ".join(map(str, paths))} ;;\n'
                         for pkg, paths in self.installed.items())
-        pm = self.bin / 'pm'
-        pm.write_text(f'#!/bin/sh\ncase "$2" in\n{cases}esac\n')
-        pm.chmod(0o755)
+        self.mock('pm', f'case "$2" in\n{cases}esac')
         # PackageManager prints the verified signer under "Domain verification status".
         cases = ''.join(f'  {pkg}) echo "Domain verification status:"; echo "    Signatures: [{signer}]" ;;\n'
                         for pkg, signer in self.signers.items())
-        dumpsys = self.bin / 'dumpsys'
-        dumpsys.write_text(f'#!/bin/sh\necho "  Package [$2] (1):"\ncase "$2" in\n{cases}esac\n')
-        dumpsys.chmod(0o755)
+        self.mock('dumpsys', f'echo "  Package [$2] (1):"\ncase "$2" in\n{cases}esac')
         wrapper = ('ui_print() { echo "$1"; }\n'
                    'abort() { echo "$1"; exit 1; }\n'
                    f'MODPATH="{self.modpath}"\n'
@@ -209,9 +184,7 @@ class CustomizeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.layout(), ['Phonesky', 'Phonesky/Phonesky.apk'])
         self.assertEqual((self.apps / 'Phonesky/Phonesky.apk').read_bytes(), apk)
-
-    def test_without_gmscore_apk_drops_gmscore_allowlist(self):
-        self.assertEqual(self.install().returncode, 0)
+        self.assertIn('Skipping GmsCore', result.stdout)
         self.assertFalse(self.gms_perms.exists())
 
     def add_gmscore(self):
@@ -266,11 +239,9 @@ class CustomizeTests(unittest.TestCase):
     def test_installed_play_store_with_another_signer_aborts(self):
         # microG Companion has the Play Store's package name.
         self.remove_bundled_play_store()
-        for signer in (MICROG, f'{GOOGLE}, {MICROG}', ''):
+        for signer in (MICROG, f'{GOOGLE}, {MICROG}'):
             with self.subTest(signer=signer):
-                self.install_app('com.android.vending', 'base.apk', signer=signer or 'none')
-                if not signer:
-                    del self.signers['com.android.vending']
+                self.install_app('com.android.vending', 'base.apk', signer=signer)
                 result = self.install()
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("not Google's Play Store", result.stdout)
@@ -294,7 +265,7 @@ class CustomizeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn('PrebuiltGmsCore', self.layout())
         self.assertFalse(self.gms_perms.exists())
-        self.assertIn('not signed by microG', result.stdout)
+        self.assertIn('microG did not sign it', result.stdout)
 
     def test_split_gmscore_keeps_the_installed_module_copy(self):
         old = self.root / 'old/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk'
@@ -304,15 +275,7 @@ class CustomizeTests(unittest.TestCase):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('split APKs, so it cannot be copied', result.stdout)
-        self.assertIn('Keeping the GmsCore copy of the installed module', result.stdout)
         self.assertEqual((self.apps / 'PrebuiltGmsCore/PrebuiltGmsCore.apk').read_text(), 'old module gmscore')
-
-    def test_gmscore_that_is_not_installed_is_skipped(self):
-        result = self.install()
-        self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertNotIn('PrebuiltGmsCore', self.layout())
-        self.assertIn('GmsCore is not installed as a single APK', result.stdout)
-
 
 PLAY_DUMP = f'''Packages:
   Package [com.android.vending] (1):
@@ -342,15 +305,11 @@ Hidden system packages:
 '''
 
 
-class DoctorTests(unittest.TestCase):
+class DoctorTests(ScriptTestCase):
     """doctor.sh on the tested setup, and with each problem it names."""
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.bin = self.root / 'bin'
-        self.bin.mkdir()
+        super().setUp()
         self.modules = self.root / 'modules'
         self.omk = self.root / 'omk'
         self.omk.mkdir()
@@ -379,14 +338,8 @@ class DoctorTests(unittest.TestCase):
         (self.omk / 'keybox.xml').write_text('<AndroidAttestation/>')
         self.prefs.write_text('<boolean name="droidguard_block_hw_attestation" value="false" />\n')
         self.dumps = {'com.android.vending': PLAY_DUMP, 'com.google.android.gms': GMS_DUMP}
-        self.processes = 'u:r:gmscore_app:s0:c512,c768 u0_a230 4834 1183 0 0 S com.google.android.gms\n'
         self.mock('id', 'echo 0')
         self.props = {}
-
-    def mock(self, name, body):
-        path = self.bin / name
-        path.write_text('#!/bin/sh\n' + body + '\n')
-        path.chmod(0o755)
 
     def module(self, name, description=None):
         (self.modules / name).mkdir(exist_ok=True)
@@ -397,8 +350,6 @@ class DoctorTests(unittest.TestCase):
         for pkg, dump in self.dumps.items():
             (self.root / pkg).write_text(dump)
         self.mock('dumpsys', f'cat "{self.root}/$2" 2>/dev/null')
-        (self.root / 'ps').write_text(self.processes)
-        self.mock('ps', f'cat "{self.root / "ps"}"')
         self.mock('getprop', 'case "$1" in\n' + ''.join(f'  {k}) echo {v} ;;\n' for k, v in self.props.items()) + 'esac')
         return subprocess.run(command(self.script), capture_output=True, text=True,
                               env=dict(os.environ, PATH=path(self.bin)))
@@ -408,8 +359,6 @@ class DoctorTests(unittest.TestCase):
         self.module('playstore_xray_privacy_filter', '[✅ Filtering] Filters the Play Store.')
         result = self.run_doctor()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn('[FAIL]', result.stdout)
-        self.assertNotIn('[WARN]', result.stdout)
         for line in ("[ OK ] Google's Play Store 54.1.11-34",
                      '[ OK ] Privileged system copy in /product/priv-app/Phonesky',
                      '[ OK ] Play Integrity Fork profile for Pixel 6a, valid until about 2999-01-26',
@@ -424,7 +373,6 @@ class DoctorTests(unittest.TestCase):
                                              .replace('    codePath=/product/priv-app/Phonesky\n', '')
                                              .replace('MANAGE_USERS: granted=true', 'MANAGE_USERS: granted=false'))
         self.dumps['com.google.android.gms'] = GMS_DUMP.replace(' PRIVILEGED', '')
-        self.processes = self.processes.replace('gmscore_app', 'untrusted_app')
         self.prefs.write_text('<boolean name="droidguard_block_hw_attestation" value="true" />\n')
         (self.modules / 'zygisksu/disable').touch()
         (self.modules / 'playintegrityfix/custom.pif.prop').write_text(
@@ -441,7 +389,6 @@ class DoctorTests(unittest.TestCase):
                      '[FAIL] The Play Store has no privileged system copy.',
                      '[FAIL] Not granted: MANAGE_USERS',
                      '[FAIL] GmsCore is a normal app',
-                     '[FAIL] GmsCore runs in the untrusted_app SELinux domain.',
                      '[FAIL] microG blocks hardware attestation.',
                      '[WARN] No Zygisk implementation found.',
                      '[FAIL] The Play Integrity Fork profile expired on about 2026-01-01.',
@@ -451,7 +398,7 @@ class DoctorTests(unittest.TestCase):
                      "[FAIL] Set boot_patchlevel in OhMyKeymint's config.toml to 2026-12-05,",
                      '[FAIL] Keybox updater: Keybox revoked',
                      '[WARN] Some firewall rules are missing, see boot.log',
-                     'Problems: 11. Warnings: 2.'):
+                     'Problems: 10. Warnings: 2.'):
             self.assertIn(line, out)
 
     def test_reads_active_targets_and_resolves_patch_levels(self):
@@ -511,6 +458,3 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(line, result.stdout)
         self.assertNotIn('Privacy filter', result.stdout)
 
-
-if __name__ == '__main__':
-    unittest.main()

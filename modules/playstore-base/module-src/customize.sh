@@ -9,8 +9,6 @@ OLD_GMS_APK="/data/adb/modules/playstore_base/system/product/priv-app/PrebuiltGm
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$MODPATH/common.sh"
 
-export LC_ALL=C
-
 # Prints the path of the package's APK, if it has exactly one. Returns 1 when
 # the package is not installed and 2 when it has split APKs.
 installed_apk() {
@@ -20,7 +18,6 @@ installed_apk() {
     echo "$apk_paths"
 }
 
-rm -f "$APPS/FakeStore/PUT_PLAYSTORE_APK_HERE.txt"
 # This ZIP can have another APK at the same path, so make post-fs-data.sh drop
 # the cached parse of the old one at the next boot.
 rm -f /data/adb/playstore_base_initialized_v2
@@ -74,30 +71,19 @@ else
     SRC=$(installed_apk com.google.android.gms)
     [ $? -ne 2 ] || ui_print "- The installed GmsCore has split APKs, so it cannot be copied."
     case $SRC in
-        /data/app/*)
-            # Google Play Services must not become privileged with microG's
-            # allowlist.
-            if [ "$(installed_signer com.google.android.gms)" != "$MICROG_SIGNER" ]; then
-                ui_print "- The installed GmsCore is not signed by microG. Skipping it."
-                ui_print "  To add another build, pass its APK to build-module.sh."
-                SRC=""
-            fi
-            ;;
+        # Google Play Services must not become privileged with microG's
+        # allowlist.
+        /data/app/*) [ "$(installed_signer com.google.android.gms)" = "$MICROG_SIGNER" ] || SRC="" ;;
         *) SRC=$OLD_GMS_APK ;;
     esac
-    if [ -z "$SRC" ]; then
-        :
-    elif [ "$SRC" = "$OLD_GMS_APK" ] && [ -f "$SRC" ]; then
-        ui_print "- Keeping the GmsCore copy of the installed module."
-        mkdir -p "$APPS/PrebuiltGmsCore"
-        cp "$SRC" "$GMS_APK" || abort "! Could not copy the GmsCore APK."
-    elif [ -f "$SRC" ]; then
-        ui_print "- Copying the installed GmsCore from"
+    if [ -f "$SRC" ]; then
+        ui_print "- Copying GmsCore from"
         ui_print "  $SRC"
         mkdir -p "$APPS/PrebuiltGmsCore"
         cp "$SRC" "$GMS_APK" || abort "! Could not copy the GmsCore APK."
     else
-        ui_print "- GmsCore is not installed as a single APK. Skipping it."
+        ui_print "- Skipping GmsCore. It is not installed as a single APK, or microG did not sign it."
+        ui_print "  To add another build, pass its APK to build-module.sh."
     fi
 fi
 if [ -f "$GMS_APK" ]; then

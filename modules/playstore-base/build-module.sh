@@ -14,13 +14,11 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK" "$OUT.tmp"' EXIT
 
 cp -a "$ROOT/module-src/." "$WORK/"
-rm -f "$WORK/system/product/priv-app/FakeStore/PUT_PLAYSTORE_APK_HERE.txt"
+mkdir -p "$WORK/system/product/priv-app/FakeStore"
 cp "$APK" "$WORK/system/product/priv-app/FakeStore/FakeStore.apk"
-chmod 0644 "$WORK/system/product/priv-app/FakeStore/FakeStore.apk"
 if [ -n "$GMS" ]; then
   mkdir -p "$WORK/system/product/priv-app/PrebuiltGmsCore"
   cp "$GMS" "$WORK/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
-  chmod 0644 "$WORK/system/product/priv-app/PrebuiltGmsCore/PrebuiltGmsCore.apk"
 fi
 
 # Keep the previous ZIP until the new one is complete.

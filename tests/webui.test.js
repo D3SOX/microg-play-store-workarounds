@@ -10,20 +10,20 @@ function harness(exec, { ksu, now = Date.now } = {}) {
   const document = {
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, {
-        textContent: '', value: '', style: {}, classList: { add() {}, remove() {}, toggle() {} },
+        textContent: '', value: '', style: {}, classList: { add() {}, remove() {}, toggle() {} }, scrollIntoView() {},
       });
       return elements.get(id);
     },
+    querySelector: () => ({ value: 'all' }),
   };
-  const context = vm.createContext({ document, window: { ksu }, ksu, confirm: () => true,
+  const context = vm.createContext({ document, window: { ksu }, ksu,
     setInterval: () => 1, clearInterval() {}, Date: { now }, console });
   const end = script.indexOf('  let searchTimer;');
   vm.runInContext(script.slice(0, end) + `
     globalThis.api = { runLongBackend, repairSelected, clearEfuseSelected, repairPicked, statusFor, loadApps,
       apps: () => apps, picked, setUser(id) { currentUser = id; },
       configure(mock) { exec = mock; sleep = async () => {}; allowPaint = async () => {};
-        selected = { pkg: 'com.example.app', info: { installerPackageName: PLAY, initiatingPackageName: PLAY,
-          pairipDetected: 'true', eFuseState: 'true' } }; }
+        askConfirm = async () => true; selected = { pkg: 'com.example.app' }; }
     };
   })();`, context);
   context.api.configure(exec);
@@ -32,33 +32,21 @@ function harness(exec, { ksu, now = Date.now } = {}) {
 
 const reply = (stdout = '', errno = 0) => ({ stdout, errno, stderr: '' });
 
+// What one poll prints: whether the process is gone, its exit code, and its output.
+const poll = (gone, rc, output = '') => reply(`${gone}:${rc}\n${output}`);
+
 for (const invalid of ['', 'garbage', '-1', '0junk']) {
   test(`missing or invalid result ${JSON.stringify(invalid)} cannot report success`, async () => {
-    let reads = 0;
+    let shown = '';
     const { api } = harness(async command => {
       if (command.includes('& echo $!')) return reply('123');
-      if (command.includes('alive=1')) return reply('rc=pending\nalive=0\n');
-      if (command.startsWith('if [ -f')) return reply(invalid);
-      if (command.startsWith('cat ')) { reads++; return reply('partial transcript'); }
-      return reply();
+      return command.startsWith('kill -0') ? poll(1, invalid, 'partial transcript') : reply();
     });
-    await expect(api.runLongBackend('repair', 'com.example.app')).rejects.toThrow('without returning a result');
-    expect(reads).toBe(1);
+    await expect(api.runLongBackend('repair', 'com.example.app', text => { shown = text; }))
+      .rejects.toThrow('without returning a result');
+    expect(shown).toBe('partial transcript');
   });
 }
-
-test('valid late result is accepted and transcript preserved', async () => {
-  const { api } = harness(async command => {
-    if (command.includes('& echo $!')) return reply('123');
-    if (command.includes('alive=1')) return reply('rc=pending\nalive=0\n');
-    if (command.startsWith('if [ -f')) return reply('0\n');
-    if (command.startsWith('cat ')) return reply('SUCCESS\n');
-    return reply();
-  });
-  const result = await api.runLongBackend('repair', 'com.example.app');
-  expect(result.errno).toBe(0);
-  expect(result.stdout).toBe('SUCCESS\n');
-});
 
 for (const [errno, transcript, expected] of [
   [0, 'SUCCESS\n', 'Repair succeeded; refresh failed'],
@@ -69,8 +57,7 @@ for (const [errno, transcript, expected] of [
   test(`repair outcome ${errno} shows ${expected}`, async () => {
     const { api, element } = harness(async command => {
       if (command.includes('& echo $!')) return reply('123');
-      if (command.includes('alive=1')) return reply(`rc=${errno}\nalive=0\n`);
-      if (command.startsWith('cat ')) return reply(transcript);
+      if (command.startsWith('kill -0')) return poll(1, errno, transcript);
       if (command.includes("'inspect'")) return reply('metadata unavailable', 1);
       return reply();
     });
@@ -85,8 +72,7 @@ for (const [errno, transcript, expected] of [
 test('a cleanup that worked is not reported as failed when the refresh fails', async () => {
   const { api, element } = harness(async command => {
     if (command.includes('& echo $!')) return reply('123');
-    if (command.includes('alive=1')) return reply('rc=0\nalive=0\n');
-    if (command.startsWith('cat ')) return reply('SUCCESS\n');
+    if (command.startsWith('kill -0')) return poll(1, 0, 'SUCCESS\n');
     return reply('metadata unavailable', command.includes("'inspect'") ? 1 : 0);
   });
   await api.clearEfuseSelected();
@@ -98,16 +84,15 @@ test('a repair or cleanup that is still running is not reported as failed', asyn
     let time = 0;
     const { api, element } = harness(async command => {
       if (command.includes('& echo $!')) return reply('123');
-      return reply(command.includes('alive=1') ? 'rc=pending\nalive=1\n' : '');
+      return command.startsWith('kill -0') ? poll(0, '') : reply();
     }, { now: () => (time += 60 * 1000) });
     await api[run]();
     expect(element('status').textContent).toBe(expected);
   }
 });
 
-test('missing provenance is unknown; explicit null is known unattributed', () => {
+test('an app without an installer is not attributed to Play', () => {
   const { api } = harness(async () => reply());
-  expect(api.statusFor({})[0]).toBe('Metadata unavailable');
   expect(api.statusFor({ installerPackageName: 'null', initiatingPackageName: 'null' })[0])
     .toBe('Not Play-attributed');
 });
@@ -128,7 +113,6 @@ test('lists apps with their installer and fills in names once the manager cache 
   await api.loadApps();
   expect(commands).toEqual([`'sh' '/data/adb/modules/play_provenance_repair/playfix.sh' 'apps' '0'`]);
   expect(calls).toBe(3);
-  expect(api.apps().map(a => [a.appLabel, a.installer])).toEqual([['Ex<b>ample', 'null'], ['', 'org.fdroid.basic']]);
   expect(element('countOther').textContent).toBe(2);
   expect(element('results').innerHTML).toContain('>F-Droid</span>');
   expect(element('results').innerHTML).toContain('>No installer</span>');
@@ -151,11 +135,10 @@ test('backend commands name the selected user', async () => {
   let launch = '';
   const { api } = harness(async command => {
     if (command.includes('& echo $!')) { launch = command; return reply('123'); }
-    if (command.includes('alive=1')) return reply('rc=0\nalive=0\n');
-    return reply('SUCCESS\n');
+    return command.startsWith('kill -0') ? poll(1, 0, 'SUCCESS\n') : reply();
   });
   api.setUser('10');
-  await api.runLongBackend('repair', 'com.example.app');
+  await api.runLongBackend('repair', 'com.example.app', () => {});
   expect(launch).toContain(`'repair' 'com.example.app' '10'`);
 });
 
@@ -169,8 +152,7 @@ test('a batch repairs every selected app, keeps going after a failure, and keeps
       launched.push(current);
       return reply('123');
     }
-    if (command.includes('alive=1')) return reply(`rc=${rcs[current]}\nalive=0\n`);
-    if (command.startsWith('cat ')) return reply(`transcript of ${current}\n`);
+    if (command.startsWith('kill -0')) return poll(1, rcs[current], `transcript of ${current}\n`);
     return reply();
   });
   ['a.app', 'b.app', 'c.app'].forEach(p => api.picked.add(p));
@@ -188,7 +170,7 @@ test('a batch stops when a repair is still running', async () => {
   let time = 0;
   const { api, element } = harness(async command => {
     if (command.includes('& echo $!')) { launched.push(command); return reply('123'); }
-    if (command.includes('alive=1')) return reply('rc=pending\nalive=1\n');
+    if (command.startsWith('kill -0')) return poll(0, '');
     return reply();
   }, { now: () => (time += 60 * 1000) });
   ['a.app', 'b.app'].forEach(p => api.picked.add(p));

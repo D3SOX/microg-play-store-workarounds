@@ -39,10 +39,9 @@ sed -i "s/${OLD_VERSION//./\\.}/$VERSION/g; s/$OLD_SHA/$SHA/g" \
 # Root managers only offer a higher versionCode, so bump the version unless it
 # already went up since the last release.
 code() { sed -n 's/^versionCode=\([0-9]*\)$/\1/p'; }
-TAG=$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
-RELEASED=""
-[[ -z "$TAG" ]] || RELEASED=$(git -C "$ROOT" show "$TAG:${PROP#"$ROOT"/}" 2>/dev/null | code)
-if [[ -n "$RELEASED" ]] && (($(code < "$PROP") <= RELEASED)); then
+TAG=$(git -C "$ROOT" describe --tags --abbrev=0 --match 'v*')
+RELEASED=$(git -C "$ROOT" show "$TAG:${PROP#"$ROOT"/}" | code)
+if (($(code < "$PROP") <= RELEASED)); then
   awk -F= -v OFS== '
     $1 == "version" { n = split($2, v, "."); v[n]++; $2 = v[1]; for (i = 2; i <= n; i++) $2 = $2 "." v[i] }
     $1 == "versionCode" { $2++ }

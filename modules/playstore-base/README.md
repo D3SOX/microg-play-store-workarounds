@@ -65,23 +65,7 @@ Size:          81346029 bytes
 SHA-256:       ecd778b259935ff75887d54e22adb21b69548faa8a9cd32048dabc66156b1ea1
 ```
 
-This build needs module version 1.3 or later. See [Privileged permission allowlist](#privileged-permission-allowlist).
-
-<details>
-<summary>Earlier tested build: 53.0.27-31</summary>
-
-**Google Play Store 53.0.27-31 [0] [PR] 973951861** ([APKMirror](https://www.apkmirror.com/apk/google-inc/google-play-store/google-play-store-53-0-27-release/google-play-store-53-0-27-31-0-pr-973951861-3-android-apk-download/)), used in September 2026:
-
-```text
-Version code:  85302730
-Variant:       universal, nodpi
-Android:       12+
-Size:          105704839 bytes
-```
-
-After setup, the Play Store updated itself to 53.0.27-34 in `/data/app`. An older system copy did not stop the update from running.
-
-</details>
+Android 13 needs an older build. **Google Play Store 53.0.27-31 [0] [PR] 973951861** ([APKMirror](https://www.apkmirror.com/apk/google-inc/google-play-store/google-play-store-53-0-27-release/google-play-store-53-0-27-31-0-pr-973951861-3-android-apk-download/)) runs on Android 12 and later and was tested in September 2026.
 
 These are the builds that were tested. A newer build should work as long as the module allowlists the privileged permissions it requests.
 
@@ -102,91 +86,30 @@ This writes `playstore_base.zip`. The ZIP contains Google's APK, so keep it for 
 Git Bash does not include `zip`. Run the script in WSL, or build the ZIP by hand:
 
 1. Extract `playstore_base_module_source.zip` from the [latest release](https://github.com/D3SOX/microg-play-store-workarounds/releases/latest).
-2. In the extracted folder, copy your APK to `module-src\system\product\priv-app\FakeStore\FakeStore.apk`, and delete `PUT_PLAYSTORE_APK_HERE.txt` from that folder. To add GmsCore, create the folder `module-src\system\product\priv-app\PrebuiltGmsCore` and copy your GmsCore APK into it as `PrebuiltGmsCore.apk`.
+2. In the extracted folder, create the folder `module-src\system\product\priv-app\FakeStore` and copy your APK into it as `FakeStore.apk`. To add GmsCore, create the folder `module-src\system\product\priv-app\PrebuiltGmsCore` and copy your GmsCore APK into it as `PrebuiltGmsCore.apk`.
 3. Open `module-src`, select everything in it, right-click, and choose **Compress to ZIP file**. On Windows 10, choose **Send to > Compressed (zipped) folder**.
 
-`module.prop` must be at the top level of the ZIP, not inside a `module-src` folder. Flash the ZIP as described in [Install](#install).
+`module.prop` must be at the top level of the ZIP, not inside a `module-src` folder. Flash the ZIP as described in [step 4](../../README.md#on-a-rom-with-fakestore) of the main README.
 
 ## Install
 
-The order differs between the two kinds of ROM. Do not open the Play Store until the last step.
+Follow [step 4](../../README.md#4-install-playstore-base) of the main README. The order differs between the two kinds of ROM. Do not open the Play Store until the last step.
 
-### ROM with FakeStore
-
-1. [Build](#build) the module, flash `playstore_base.zip` in your root manager, and reboot. The installer should print that the ROM ships FakeStore.
-2. If the old FakeStore update is still installed, remove it:
-
-   ```bash
-   adb shell "su -c 'pm uninstall-system-updates com.android.vending'"
-   ```
-
-   On LineageOS for microG, Android removed it by itself, because the new system copy had a higher version code.
-3. Install the same Play Store APK as an update and reboot:
-
-   ```bash
-   adb install -r PlayStore.apk
-   adb reboot
-   ```
-
-4. Open the Play Store, sign in, and let it update itself.
-
-FakeStore and the Play Store have different signing keys. Depending on your ROM and root setup, you may need a signature-compatibility workaround. CorePatch was installed on the reference device. This repository does not provide one.
-
-### ROM without FakeStore
-
-1. If microG Companion is installed as a normal app, list the apps that name it as their installer, then uninstall it:
-
-   ```bash
-   adb shell "pm list packages -3 -i | grep installer=com.android.vending"
-   adb uninstall com.android.vending
-   ```
-
-   Companion has the same package name as the Play Store but a different signing key, so the Play Store cannot replace it. Android also clears the installer of every app that named Companion as its installer, and those apps can no longer see the Play Store. Fix them with [`play-provenance-repair`](../play-provenance-repair/README.md) after the last step.
-2. Install the Play Store APK as a normal app, but do not open it yet:
-
-   ```bash
-   adb install PlayStore.apk
-   ```
-
-3. Flash `playstore_base-v*.zip` from the [latest release](https://github.com/D3SOX/microg-play-store-workarounds/releases/latest) in your root manager and reboot. The installer should print that the ROM has no FakeStore, and that it copied the installed Play Store and GmsCore.
-4. Open the Play Store, sign in, and let it update itself.
-
-The installed Play Store and GmsCore are already in `/data/app`, so they become the updates of the module's copies without another install step.
-
-If you [built](#build) the module with the Play Store APK, you can flash it before you install the Play Store. Then install the same APK with `adb install -r PlayStore.apk` after the first reboot, and reboot again before you open the Play Store.
+If you [built](#build) the module with the Play Store APK for a ROM without FakeStore, you can flash it before you install the Play Store. Then install the same APK with `adb install -r PlayStore.apk` after the first reboot, and reboot again before you open the Play Store.
 
 ## Verify
 
 Tap the module's **Action** button, or run `su -c 'sh /data/adb/modules/playstore_base/doctor.sh'`. It changes nothing and prints `[ OK ]`, `[WARN]`, or `[FAIL]` for each check, with a hint for most problems:
 
 - The Play Store is Google's, has a privileged system copy and an installed update, and has its privileged permissions.
-- GmsCore is signed by microG, is a privileged app, and does not run in the `untrusted_app` SELinux domain. microG does not block hardware attestation.
+- GmsCore is signed by microG and is a privileged app. microG does not block hardware attestation.
 - A Zygisk implementation and Play Integrity Fork are enabled, and Play Integrity Fork has a profile that has not passed its estimated expiry.
 - Exactly one keystore module is enabled. For OhMyKeymint, `injector.toml` lists the Play Store, GmsCore, and Google Services Framework, and the patch levels in `config.toml` match the profile.
 - The status that `omk-keybox-updater` and the privacy filter show in their descriptions.
 
 It exits with status 1 when a check fails. A clean result does not prove that Google accepts the keybox or the device profile.
 
-The module logs each boot to `/data/adb/playstore_base-postfs.log`. On a ROM with FakeStore, it should show two `mount rc=0` lines, one for the allowlist and one for the APK. On a ROM without FakeStore, the root manager mounts the files, and the log only says so. Check that they are there:
-
-```bash
-adb shell ls /product/priv-app/Phonesky /product/etc/permissions/privapp-permissions-com.android.vending.xml
-```
-
-If the module added GmsCore, its processes should run in the `gmscore_app` domain:
-
-```bash
-adb shell "ps -AZ | grep com.google.android.gms"
-```
-
-Check that the update runs and the permissions are granted:
-
-```bash
-adb shell pm path com.android.vending
-adb shell "dumpsys package com.android.vending | grep -E 'INSTALL_PACKAGES:|GET_ACCOUNTS_PRIVILEGED:|WRITE_SECURE_SETTINGS:|MANAGE_USERS:|FOREGROUND_SERVICE_SYSTEM_EXEMPTED:|GET_ROLE_HOLDERS:'"
-```
-
-The path should be in `/data/app`, and every permission should show `granted=true`.
+The module logs each boot to `/data/adb/playstore_base-postfs.log`. On a ROM with FakeStore, it should show two `mount rc=0` lines, one for the allowlist and one for the APK. On a ROM without FakeStore, the root manager mounts the files, and the log only says so.
 
 ## What the module does
 
@@ -233,13 +156,7 @@ If you rebuild the module with APKs, use APKs that are not newer than the instal
 
 On the reference device, Play Store downloads first stayed on **Pending**. Logcat showed `com.android.vending:background` crashing when `com.google.android.finsky.downloadservice.DownloadService` started a `systemExempted` foreground service.
 
-Adding the Play Store to the device-idle whitelist fixed it:
-
-```bash
-adb shell "su -c 'dumpsys deviceidle whitelist +com.android.vending'"
-```
-
-The module does this at every boot. Check it with:
+Adding the Play Store to the device-idle whitelist fixed it, and the module does this at every boot. Check it with:
 
 ```bash
 adb shell "su -c 'dumpsys deviceidle whitelist =com.android.vending'"

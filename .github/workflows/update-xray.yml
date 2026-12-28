@@ -1,4 +1,4 @@
-name: Update pinned releases
+name: Update Xray-core
 
 on:
   schedule:
@@ -10,12 +10,10 @@ permissions:
 
 # One run at a time, so that a run cannot delete the branch of another run's PR.
 concurrency:
-  group: update-pins
-  cancel-in-progress: false
+  group: update-xray
 
 jobs:
   update:
-    name: update ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -23,21 +21,6 @@ jobs:
       # Pull requests opened with GITHUB_TOKEN start no workflows, so start the
       # checks on the new branch by hand.
       actions: write
-    strategy:
-      fail-fast: false
-      # Each script pins the latest release and prints its version, or nothing
-      # when the pin is current. GITHUB_TOKEN cannot change workflow files, so
-      # the scripts change other files only. {version} stands for the version.
-      matrix:
-        include:
-          - name: xray
-            script: ./scripts/update-xray.sh
-            title: 'chore(playstore-xray-privacy-filter): update Xray-core to {version}'
-            body: 'Pins [Xray-core {version}](https://github.com/XTLS/Xray-core/releases/tag/{version}). The SHA-256 of `Xray-android-arm64-v8a.zip` matches the digest GitHub lists for the asset.'
-          - name: bun
-            script: ./scripts/update-bun.sh
-            title: 'chore(ci): update Bun to {version}'
-            body: 'Pins [Bun {version}](https://github.com/oven-sh/bun/releases/tag/bun-v{version}) in `.bun-version`, which the checks run with.'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,9 +32,8 @@ jobs:
         id: update
         env:
           GH_TOKEN: ${{ github.token }}
-          SCRIPT: ${{ matrix.script }}
         run: |
-          VERSION=$("$SCRIPT")
+          VERSION=$(./scripts/update-xray.sh)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Open a pull request
@@ -59,11 +41,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.update.outputs.version }}
-          NAME: ${{ matrix.name }}
-          TITLE_TEMPLATE: ${{ matrix.title }}
-          BODY_TEMPLATE: ${{ matrix.body }}
+          TITLE: 'chore(playstore-xray-privacy-filter): update Xray-core to ${{ steps.update.outputs.version }}'
+          BODY: 'Pins [Xray-core ${{ steps.update.outputs.version }}](https://github.com/XTLS/Xray-core/releases/tag/${{ steps.update.outputs.version }}). The SHA-256 of `Xray-android-arm64-v8a.zip` matches the digest GitHub lists for the asset.'
         run: |
-          BRANCH="update-$NAME-$VERSION"
+          BRANCH="update-xray-$VERSION"
           # An open or closed PR means this update was already proposed, also
           # when its branch is gone. A failed lookup stops the run.
           PRS=$(gh pr list --head "$BRANCH" --state all --json number -q '.[].number')
@@ -73,8 +54,6 @@ jobs:
           fi
           # A failed earlier run can leave the branch without a PR.
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" >/dev/null 2>&1 || true
-          TITLE=${TITLE_TEMPLATE//'{version}'/$VERSION}
-          BODY=${BODY_TEMPLATE//'{version}'/$VERSION}
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$GITHUB_SHA" >/dev/null
 
           # Commit through the API, so that GitHub signs the commit.
