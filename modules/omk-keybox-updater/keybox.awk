@@ -1,4 +1,4 @@
-# Reads a keybox.xml and prints one item per line for update.sh:
+# Reads a keybox.xml and prints one item per line for update.sh and service.sh:
 #   KEY <algorithm>     start of a <Key> entry
 #   COUNT <n>           its <NumberOfCertificates>
 #   PRIVATE             it has a PEM private key

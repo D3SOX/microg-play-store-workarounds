@@ -40,7 +40,7 @@ class PostFsDataTests(unittest.TestCase):
             script = script.replace(old, str(new))
         self.script = moddir / 'post-fs-data.sh'
         self.script.write_text(script)
-        for name in ('resetprop', 'chcon', 'sha256sum', 'ls'):
+        for name in ('resetprop', 'chcon', 'ls'):
             self.mock(name, 'exit 0')
         self.env = dict(os.environ, PATH=path(self.bin))
 
@@ -75,6 +75,8 @@ class PostFsDataTests(unittest.TestCase):
             '/product/etc/permissions/privapp-permissions-com.android.vending.xml',
             '/product/priv-app/FakeStore/FakeStore.apk',
         ])
+        # The first boot must not reuse what PackageManager parsed from FakeStore.
+        self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_missing_allowlist_skips_apk(self):
         # Mounting the APK without its allowlist makes system_server crash on boot.
@@ -94,6 +96,35 @@ class PostFsDataTests(unittest.TestCase):
         self.assertEqual(self.mounted_targets(), [])
         self.assertTrue((self.cache / 'entry').exists())
         self.assertFalse(self.state.exists())
+
+
+class ServiceTests(unittest.TestCase):
+    def test_marks_only_boots_with_the_play_store_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'bin').mkdir()
+            for name, body in (('getprop', 'echo 1'), ('dumpsys', f'echo "$*" >> "{root / "dumpsys.log"}"')):
+                (root / 'bin' / name).write_text(f'#!/bin/sh\n{body}\n')
+                (root / 'bin' / name).chmod(0o755)
+            script = (SRC / 'service.sh').read_text()
+            for old, new in (('/data/adb/playstore_base_initialized_v2', 'initialized'),
+                             ('/dev/playstore_base.mounted', 'mounted'),
+                             ('/data/adb/modules/playstore_xray_privacy_filter', 'filter')):
+                script = script.replace(old, str(root / new))
+            (root / 'service.sh').write_text(script)
+
+            def boot():
+                subprocess.run(command(root / 'service.sh'), env=dict(os.environ, PATH=path(root / 'bin')), check=False)
+                return (root / 'initialized').exists()
+
+            # The filter removes the device-idle exemption, so it must stay out.
+            (root / 'filter').mkdir()
+            self.assertFalse(boot())
+            self.assertFalse((root / 'dumpsys.log').exists())
+            (root / 'filter/disable').touch()
+            (root / 'mounted').touch()
+            self.assertTrue(boot())
+            self.assertIn('+com.android.vending', (root / 'dumpsys.log').read_text())
 
 
 GOOGLE = '7C:E8:3C:1B:71:F3:D5:72:FE:D0:4C:8D:40:C5:CB:10:FF:75:E6:D8:7D:9D:F6:FB:D5:3F:04:68:C2:90:50:53'
@@ -121,6 +152,7 @@ class CustomizeTests(unittest.TestCase):
         self.signers = {}
         script = (SRC / 'customize.sh').read_text()
         script = script.replace('/data/adb/modules/playstore_base', str(self.root / 'old'))
+        script = script.replace('/data/adb/playstore_base_initialized_v2', str(self.root / 'initialized'))
         script = script.replace('/data/app/', str(self.root / 'data/app') + '/')
         script = script.replace('/product/priv-app/FakeStore/FakeStore.apk', str(self.rom / 'FakeStore.apk'))
         for part in ('system', 'product', 'system_ext'):
@@ -165,8 +197,11 @@ class CustomizeTests(unittest.TestCase):
 
     def test_fakestore_rom_keeps_fakestore_path(self):
         (self.rom / 'FakeStore.apk').write_text('fakestore')
+        (self.root / 'initialized').touch()
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(self.layout(), ['FakeStore', 'FakeStore/FakeStore.apk'])
+        # The next boot has to drop the cached parse of the previous APK.
+        self.assertFalse((self.root / 'initialized').exists())
 
     def test_rom_without_fakestore_uses_phonesky_path(self):
         apk = (self.apps / 'FakeStore/FakeStore.apk').read_bytes()
@@ -324,7 +359,9 @@ class DoctorTests(unittest.TestCase):
         moddir.mkdir(parents=True)
         shutil.copy(SRC / 'common.sh', moddir / 'common.sh')
         script = (SRC / 'doctor.sh').read_text()
+        self.mounted = self.root / 'mounted'
         for old, new in (('/data/adb/modules', self.modules), ('/data/misc/keystore/omk', self.omk),
+                         ('/dev/playstore_base.mounted', self.mounted),
                          ('/data/data/com.google.android.gms/shared_prefs/com.google.android.gms_preferences.xml',
                           self.prefs)):
             script = script.replace(old, str(new))
@@ -432,12 +469,36 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('Not checked, because OhMyKeymint reads it from the boot image: boot_patchlevel', out)
         self.assertIn('[FAIL] OhMyKeymint has no keybox.xml.', out)
 
-        (self.omk / 'config.toml').write_text(
-            'boot_patchlevel = "20261105"\nos_patchlevel = "latest"\nvendor_patchlevel = "2026-12-05"\n')
-        out = self.run_doctor().stdout
         latest = time.strftime('%Y-%m-05')
-        differ = ' boot_patchlevel' + ('' if latest == '2026-12-05' else ' os_patchlevel')
-        self.assertIn(f"[FAIL] Set{differ} in OhMyKeymint's config.toml to 2026-12-05,", out)
+        (self.modules / 'playintegrityfix/custom.pif.prop').write_text(f'ro.build.version.security_patch={latest}\n')
+        (self.omk / 'config.toml').write_text(
+            f'boot_patchlevel = "{latest.replace("-", "")}"\nos_patchlevel = "latest"\nvendor_patchlevel = "2020-01-05"\n')
+        out = self.run_doctor().stdout
+        self.assertIn(f"[FAIL] Set vendor_patchlevel in OhMyKeymint's config.toml to {latest},", out)
+
+    def test_never_reports_patch_levels_it_cannot_compare(self):
+        # OhMyKeymint needs a full date.
+        (self.omk / 'config.toml').write_text(
+            'boot_patchlevel = "auto"\nos_patchlevel = "2026-12"\nvendor_patchlevel = "2026-12-05"\n')
+        self.assertIn("[FAIL] Set os_patchlevel in OhMyKeymint's config.toml", self.run_doctor().stdout)
+        # autopif4.sh comments the line out when it finds no keystore module.
+        profile = self.modules / 'playintegrityfix/custom.pif.prop'
+        profile.write_text('#' + profile.read_text().split('\n', 1)[1])
+        out = self.run_doctor().stdout
+        self.assertIn('[WARN] The Play Integrity Fork profile sets no security patch', out)
+        self.assertNotIn("patch levels match", out)
+        (self.omk / 'config.toml').unlink()
+        self.assertIn('[FAIL] OhMyKeymint has no config.toml.', self.run_doctor().stdout)
+
+    def test_knows_the_new_module_id_of_play_integrity_fork(self):
+        (self.modules / 'playintegrityfix').rename(self.modules / 'playintegrityfork')
+        self.assertIn('[ OK ] Play Integrity Fork profile for Pixel 6a', self.run_doctor().stdout)
+
+    def test_unmounted_fakestore_is_not_the_play_store(self):
+        self.dumps['com.android.vending'] = PLAY_DUMP.replace('priv-app/Phonesky', 'priv-app/FakeStore')
+        self.assertIn('[FAIL] The Play Store has no privileged system copy.', self.run_doctor().stdout)
+        self.mounted.touch()
+        self.assertIn('[ OK ] Privileged system copy in /product/priv-app/FakeStore', self.run_doctor().stdout)
 
     def test_missing_apps_and_modules(self):
         self.dumps = {}

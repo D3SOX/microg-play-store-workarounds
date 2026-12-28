@@ -2,7 +2,7 @@
 
 # Pauses the filter so the Play Store can download apps, or turns it back on.
 #   toggle.sh          pause, or resume if paused
-#   toggle.sh resume   resume if the pause has ended (service.sh checks this)
+#   toggle.sh resume   resume if the pause has ended (service.sh runs this)
 
 MODDIR=${0%/*}
 # shellcheck source-path=SCRIPTDIR source=common.sh
@@ -10,7 +10,9 @@ MODDIR=${0%/*}
 PAUSE_SECONDS=600
 
 pause() {
-    if ! iptables -w -C OUTPUT -j "$CHAIN" 2>/dev/null; then
+    # Without rules, the Play Store was not found yet.
+    if ! iptables -w -C OUTPUT -j "$CHAIN" 2>/dev/null ||
+        ! iptables -w -S "$CHAIN" 2>/dev/null | grep -q REJECT; then
         echo "The filter is not active, so there is nothing to pause."
         echo "Check $BOOTLOG."
         return 1
@@ -51,17 +53,20 @@ pause() {
 resume() {
     FAILED=0
     for SPEC in $TABLES; do
+        # This fails when something else just deleted the chain. service.sh
+        # soon creates and fills it again, also during a pause.
         "${SPEC%:*}" -w -t "${SPEC#*:}" -C OUTPUT -j "$CHAIN" 2>/dev/null ||
-            "${SPEC%:*}" -w -t "${SPEC#*:}" -I OUTPUT 1 -j "$CHAIN" || FAILED=1
+            "${SPEC%:*}" -w -t "${SPEC#*:}" -I OUTPUT 1 -j "$CHAIN" 2>/dev/null || FAILED=1
     done
     if [ "$FAILED" = "1" ]; then
         log "ERROR could not turn the filter back on"
-        echo "Could not turn the filter back on. Reboot to restore it."
+        echo "Could not turn the filter back on. Try again in a minute, or reboot."
         return 1
     fi
     rm -f "$PAUSED"
     for U in $(download_users); do
-        pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1
+        pm disable --user "$U" "$DOWNLOAD_COMPONENT" >/dev/null 2>&1 ||
+            log "WARNING could not disable Play Store DownloadService of user $U"
     done
     dumpsys deviceidle whitelist -com.android.vending >/dev/null 2>&1
     log "resumed"

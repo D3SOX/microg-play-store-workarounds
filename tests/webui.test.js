@@ -19,10 +19,11 @@ function harness(exec, { ksu, now = Date.now } = {}) {
     setInterval: () => 1, clearInterval() {}, Date: { now }, console });
   const end = script.indexOf('  let searchTimer;');
   vm.runInContext(script.slice(0, end) + `
-    globalThis.api = { runLongBackend, repairSelected, repairPicked, statusFor, loadApps, apps: () => apps,
-      picked, setUser(id) { currentUser = id; },
+    globalThis.api = { runLongBackend, repairSelected, clearEfuseSelected, repairPicked, statusFor, loadApps,
+      apps: () => apps, picked, setUser(id) { currentUser = id; },
       configure(mock) { exec = mock; sleep = async () => {}; allowPaint = async () => {};
-        selected = { pkg: 'com.example.app', info: {} }; }
+        selected = { pkg: 'com.example.app', info: { installerPackageName: PLAY, initiatingPackageName: PLAY,
+          pairipDetected: 'true', eFuseState: 'true' } }; }
     };
   })();`, context);
   context.api.configure(exec);
@@ -81,6 +82,29 @@ for (const [errno, transcript, expected] of [
   });
 }
 
+test('a cleanup that worked is not reported as failed when the refresh fails', async () => {
+  const { api, element } = harness(async command => {
+    if (command.includes('& echo $!')) return reply('123');
+    if (command.includes('alive=1')) return reply('rc=0\nalive=0\n');
+    if (command.startsWith('cat ')) return reply('SUCCESS\n');
+    return reply('metadata unavailable', command.includes("'inspect'") ? 1 : 0);
+  });
+  await api.clearEfuseSelected();
+  expect(element('status').textContent).toBe('Cleanup succeeded; refresh failed');
+});
+
+test('a repair or cleanup that is still running is not reported as failed', async () => {
+  for (const [run, expected] of [['repairSelected', 'Repair still running'], ['clearEfuseSelected', 'Cleanup still running']]) {
+    let time = 0;
+    const { api, element } = harness(async command => {
+      if (command.includes('& echo $!')) return reply('123');
+      return reply(command.includes('alive=1') ? 'rc=pending\nalive=1\n' : '');
+    }, { now: () => (time += 60 * 1000) });
+    await api[run]();
+    expect(element('status').textContent).toBe(expected);
+  }
+});
+
 test('missing provenance is unknown; explicit null is known unattributed', () => {
   const { api } = harness(async () => reply());
   expect(api.statusFor({})[0]).toBe('Metadata unavailable');
@@ -94,7 +118,7 @@ test('lists apps with their installer and fills in names once the manager cache 
     listPackages: () => JSON.stringify(++calls < 3 ? [] : ['com.example.app']),
     getPackagesInfo: names => JSON.stringify(JSON.parse(names).map(packageName =>
       packageName === 'org.fdroid.basic' ? { packageName, appLabel: 'F-Droid' } :
-        packageName === 'com.example.app' ? { packageName, appLabel: 'Example' } : { packageName, error: 'not found' })),
+        packageName === 'com.example.app' ? { packageName, appLabel: 'Ex<b>ample' } : { packageName, error: 'not found' })),
   };
   const commands = [];
   const { api, element } = harness(async command => {
@@ -104,10 +128,12 @@ test('lists apps with their installer and fills in names once the manager cache 
   await api.loadApps();
   expect(commands).toEqual([`'sh' '/data/adb/modules/play_provenance_repair/playfix.sh' 'apps' '0'`]);
   expect(calls).toBe(3);
-  expect(api.apps().map(a => [a.appLabel, a.installer])).toEqual([['Example', 'null'], ['', 'org.fdroid.basic']]);
+  expect(api.apps().map(a => [a.appLabel, a.installer])).toEqual([['Ex<b>ample', 'null'], ['', 'org.fdroid.basic']]);
   expect(element('countOther').textContent).toBe(2);
   expect(element('results').innerHTML).toContain('>F-Droid</span>');
   expect(element('results').innerHTML).toContain('>No installer</span>');
+  expect(element('results').innerHTML).toContain('>Ex&lt;b&gt;ample</span>');
+  expect(element('results').innerHTML).not.toContain('<b>');
 });
 
 test('keeps package names when the manager cache stays empty', async () => {

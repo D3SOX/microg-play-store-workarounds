@@ -34,11 +34,14 @@ class PrivacyFilterTests(unittest.TestCase):
             script = (MODULE / name).read_text()
             for old, new in (('/data/adb/playstore_xray_privacy_filter', self.state),
                              ('/dev/playstore_xray_privacy_filter.xray.pid', self.root / 'xray.pid'),
+                             ('/dev/playstore_xray_privacy_filter.watchdog.pid', self.root / 'watchdog.pid'),
                              ('/dev/playstore_xray_privacy_filter.paused', self.paused),
                              ('/dev/playstore_xray_privacy_filter.lock', self.root / 'lock'),
                              ('/dev/playstore_xray_privacy_filter.problem', self.root / 'problem'),
                              ('/data/system/packages.list', self.root / 'packages.list'),
-                             ('/data/system/users', self.root / 'users')):
+                             ('/data/system/users', self.root / 'users'),
+                             # Fewer ticks until the restart delay stops growing.
+                             ('WATCH_MAX_SECONDS=3600', 'WATCH_MAX_SECONDS=240')):
                 script = script.replace(old, str(new))
             (self.moddir / name).write_text(script)
         # Boot waits return at once. The watchdog's 30-second ticks are
@@ -52,7 +55,8 @@ echo tick >> "{self.state / 'boot.log'}"
         self.mock(self.moddir / 'bin/xray', 'exit 0')
         for name in ('iptables', 'ip6tables'):
             self.mock(self.bin / name, f'''echo "{name} $*" >> "{self.root / 'rules'}"
-case "$*" in *" -C OUTPUT "*) [ -f "{self.root / 'hooked'}" ] || exit 1 ;; *" -C "*|*" -D "*) exit 1 ;; esac
+case "$*" in *" -C OUTPUT "*) [ -f "{self.root / 'hooked'}" ] || exit 1 ;; *" -C "*|*" -D "*) exit 1 ;;
+ *" -S "*) [ ! -f "{self.root / 'hooked'}" ] || echo "-A playstore_xray -j REJECT" ;; esac
 [ -f "{self.root / 'fail'}" ] && echo "$*" | grep -qf "{self.root / 'fail'}" && exit 1
 exit 0''')
         self.mock(self.bin / 'ss', f'cat "{self.root / "listening"}" 2>/dev/null')
@@ -97,20 +101,20 @@ esac''')
 
     def test_restarts_xray_with_growing_delays(self):
         self.mock(self.moddir / 'bin/xray', f'echo started >> "{self.root / "starts"}"')
-        (self.root / 'watch_limit').write_text('247')
+        (self.root / 'watch_limit').write_text('23')
         result = self.run_script('service.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(set(self.watch_delays()), {30})
-        # Ticks of 30 seconds between restarts: 30 seconds doubling up to an hour.
+        # Ticks of 30 seconds between restarts: 30 seconds doubling up to the limit.
         log = self.bootlog().split('rules installed', 1)[1]
         gaps = [part.count('tick') for part in log.split('is not running; restarting')[:-1]]
-        self.assertEqual(gaps, [1, 2, 4, 8, 16, 32, 64, 120])
+        self.assertEqual(gaps, [1, 2, 4, 8, 8])
         starts = self.root / 'starts'
         for _ in range(100):
-            if starts.exists() and len(starts.read_text().split()) == 9:
+            if starts.exists() and len(starts.read_text().split()) == 6:
                 break
             time.sleep(0.05)
-        self.assertEqual(len((self.root / 'starts').read_text().split()), 9)
+        self.assertEqual(len((self.root / 'starts').read_text().split()), 6)
 
     def test_watchdog_leaves_running_xray_alone(self):
         # A copy of bash waits in its read builtin, so /proc/PID/exe stays the
@@ -168,8 +172,8 @@ esac''')
             self.assertIn(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
             self.assertIn(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {uid} -j REJECT\n', rules)
             self.assertIn(f'-A playstore_xray -m owner --uid-owner {uid} -p tcp -j REDIRECT', rules)
-        self.assertEqual(rules.count('-A playstore_xray -m owner --uid-owner'), 12)
-        self.assertEqual(rules.count('-I playstore_xray -m owner --uid-owner'), 6)
+        self.assertEqual(rules.count('-A playstore_xray -m owner --uid-owner'), 9)
+        self.assertEqual(rules.count('-I playstore_xray -m owner --uid-owner'), 3)
         self.assertIn('UID=1010144 of user 10 from packages.list', self.bootlog())
         pm = (self.root / 'pm.log').read_text()
         for user in (0, 10, 11):
@@ -178,11 +182,11 @@ esac''')
 
     def test_watchdog_blocks_users_created_after_boot(self):
         self.add_users(0)
+        self.hook_by_table()
         (self.root / 'watch_limit').write_text('2')
         self.mock(self.bin / 'cmd', 'exit 0')
 
-        sleep = self.bin / 'sleep'
-        sleep.write_text(sleep.read_text().replace('echo tick', f'touch "{self.root / "users/12.xml"}"; echo tick'))
+        self.on_tick(f'touch "{self.root / "users/12.xml"}"')
         self.run_script('service.sh')
         rules = self.rules()
         self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner 12{UID} -j REJECT'), 1)
@@ -210,9 +214,7 @@ echo "$*" | sed 's/ -[AI] / X /' >> "{self.root / 'added'}"''')
         rules = self.rules()
         self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
         self.assertEqual(rules.count(f'iptables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 1)
-        for port in (12345, 10853):
-            self.assertEqual(len([r for r in rules.splitlines()
-                                  if f'-I playstore_xray -m owner --uid-owner {UID} ' in r and f'--dport {port}' in r]), 1)
+        self.assertEqual(rules.count(f'-I playstore_xray -m owner --uid-owner {UID} '), 1)
 
     def test_retried_listener_exception_stays_before_reject(self):
         # The TCP exception fails until the first watchdog tick, while REJECT
@@ -234,18 +236,32 @@ echo "$*" | sed 's/ -[AI] / X /' >> "{self.root / 'added'}"''')
         self.assertIn(f'blocking Play Store UID={UID} of user 0', self.bootlog())
 
     def hook_by_table(self):
-        """iptables that keeps each table's OUTPUT jump until -D removes it."""
+        """iptables that keeps each table's OUTPUT jump and this module's chain."""
         for name in ('iptables', 'ip6tables'):
             self.mock(self.bin / name, f'''echo "{name} $*" >> "{self.root / 'rules'}"
 table=$(echo "$*" | sed -n 's/.*-t \\([a-z]*\\).*/\\1/p')
 hook="{self.root}/hook-{name}-${{table:-filter}}"
+chain="{self.root}/chain-{name}-${{table:-filter}}"
+rule=$(echo "$*" | sed 's/.* -[ACI] playstore_xray //')
 case "$*" in
  *" -C OUTPUT "*) [ -f "$hook" ] ;;
- *" -I OUTPUT "*) touch "$hook" ;;
+ *" -I OUTPUT "*) if [ -f "$chain" ]; then touch "$hook"; else echo "no such target" >&2; exit 2; fi ;;
  *" -D OUTPUT "*) [ -f "$hook" ] && rm "$hook" ;;
- *" -L "*) [ ! -f "{self.root / 'no_chain'}" ] ;;
- *" -C "*) exit 1 ;;
+ *" -N "*) [ ! -f "$chain" ] && touch "$chain" ;;
+ *" -F "*) : > "$chain" ;;
+ *" -X "*) rm "$chain" ;;
+ *" -S "*) cat "$chain" ;;
+ *" -C "*) grep -qxF -e "$rule" "$chain" ;;
+ *" -A "*|*" -I "*) [ -f "$chain" ] && echo "$rule" >> "$chain" ;;
 esac''')
+
+    def chain(self, table):
+        return (self.root / f'chain-{table}').read_text()
+
+    def on_tick(self, body):
+        """Runs shell code on every tick of the watchdog but the last, which ends it."""
+        sleep = self.bin / 'sleep'
+        sleep.write_text(sleep.read_text() + f'status=$?\n[ "$status" != 0 ] || {{\n{body}\n}}\nexit "$status"\n')
 
     def description(self):
         return (self.moddir / 'module.prop').read_text().split('description=', 1)[1].split('\n', 1)[0]
@@ -254,9 +270,7 @@ esac''')
         self.hook_by_table()
         (self.root / 'watch_limit').write_text('2')
         # netd rebuilds the nat table's OUTPUT on the first tick.
-        sleep = self.bin / 'sleep'
-        sleep.write_text(sleep.read_text().replace(
-            'echo tick', f'[ "$(wc -l < "{self.root / "watch"}")" != 1 ] || rm "{self.root}/hook-iptables-nat"; echo tick'))
+        self.on_tick(f'[ "$(wc -l < "{self.root / "watch"}")" != 1 ] || rm "{self.root}/hook-iptables-nat"')
         self.run_script('service.sh')
         rules = self.rules()
         self.assertEqual(rules.count('iptables -w -t nat -I OUTPUT 1 -j playstore_xray'), 2)
@@ -264,16 +278,22 @@ esac''')
         self.assertEqual(self.bootlog().count('iptables nat OUTPUT lost its jump to playstore_xray; restored it'), 1)
         self.assertTrue((self.root / 'hook-iptables-nat').exists())
 
-    def test_watchdog_recreates_a_deleted_chain(self):
-        self.hook_by_table()
-        (self.root / 'watch_limit').write_text('1')
-        sleep = self.bin / 'sleep'
-        sleep.write_text(sleep.read_text().replace(
-            'echo tick', f'rm "{self.root}/hook-ip6tables-filter"; touch "{self.root / "no_chain"}"; echo tick'))
-        self.run_script('service.sh')
-        rules = self.rules()
-        self.assertIn('ip6tables -w -t filter -N playstore_xray', rules.split('-L playstore_xray', 1)[1])
-        self.assertEqual(rules.count(f'ip6tables -w -t filter -A playstore_xray -m owner --uid-owner {UID} -j REJECT'), 2)
+    def test_watchdog_puts_back_rules_that_something_else_removed(self):
+        # `iptables -F` empties the chain and keeps it, so the jump alone must
+        # not count as a working filter.
+        for change in (': > "$chain"', 'rm "$chain"'):
+            with self.subTest(change=change):
+                self.setUp()
+                self.hook_by_table()
+                (self.root / 'watch_limit').write_text('1')
+                self.on_tick(f'''for table in iptables-filter ip6tables-filter; do
+ chain="{self.root}/chain-$table"; {change}; rm -f "{self.root}/hook-$table"
+done''')
+                self.run_script('service.sh')
+                self.assertIn('OUTPUT lost its jump', self.bootlog())
+                for table in ('iptables-filter', 'ip6tables-filter'):
+                    self.assertIn(f'-m owner --uid-owner {UID} -j REJECT\n', self.chain(table))
+                self.assertIn('--dport 12345 -j RETURN', self.chain('iptables-filter'))
 
     def test_watchdog_rebuilds_rules_without_packages_list(self):
         # Boot finds the Play Store only through PackageManager.
@@ -281,12 +301,68 @@ esac''')
         (self.root / 'packages.list').write_text('')
         (self.root / 'pm_uid').write_text('package:com.android.vending uid:10200\n')
         (self.root / 'watch_limit').write_text('1')
-        sleep = self.bin / 'sleep'
-        sleep.write_text(sleep.read_text().replace(
-            'echo tick', f'rm "{self.root}/hook-ip6tables-filter"; touch "{self.root / "no_chain"}"; echo tick'))
+        self.on_tick(f'rm -f "{self.root}/hook-ip6tables-filter" "{self.root}/chain-ip6tables-filter"')
         self.run_script('service.sh')
-        rules = self.rules()
-        self.assertEqual(rules.count('ip6tables -w -t filter -A playstore_xray -m owner --uid-owner 10200 -j REJECT'), 2)
+        self.assertIn('--uid-owner 10200 -j REJECT', self.chain('ip6tables-filter'))
+
+    def test_pause_ends_only_with_complete_rules(self):
+        # Something else deletes the chains during a pause. The filter must not
+        # claim to be on until the watchdog has filled them again.
+        self.hook_by_table()
+        toggle, out = self.moddir / 'toggle.sh', self.root / 'out'
+        (self.root / 'watch_limit').write_text('2')
+        self.on_tick(f'''if [ "$(wc -l < "{self.root / 'watch'}")" = 1 ]; then
+ sh "{toggle}" >/dev/null; rm "{self.root}"/chain-*; sh "{toggle}" > "{out}" 2>&1; cp "{self.paused}" "{self.root}/still"
+else
+ cp "{self.root}/chain-ip6tables-filter" "{self.root}/refilled"; sh "{toggle}" >> "{out}"
+fi''')
+        self.run_script('service.sh')
+        self.assertTrue((self.root / 'still').exists())
+        self.assertRegex(out.read_text(), r'^Could not turn the filter back on.*\nPrivacy filter is on again')
+        self.assertIn(f'--uid-owner {UID} -j REJECT', (self.root / 'refilled').read_text())
+        self.assertEqual(len(list(self.root.glob('hook-*'))), 3)
+
+    def test_pause_cannot_end_while_a_new_chain_is_empty(self):
+        # Someone taps the Action button before the watchdog adds the first rule.
+        self.hook_by_table()
+        toggle = f'sh "{self.moddir / "toggle.sh"}"'
+        ipt = self.bin / 'iptables'
+        ipt.write_text(ipt.read_text().replace(' *" -C "*)', f''' *" -C "*)
+ [ ! -f "{self.paused}" ] || [ -s "$chain" ] || timeout 1 {toggle} >> "{self.root / 'out'}";'''))
+        (self.root / 'watch_limit').write_text('1')
+        self.on_tick(f'{toggle} >/dev/null; rm "{self.root}"/chain-*')
+        self.run_script('service.sh')
+        self.assertEqual((self.root / 'out').read_text(), '')
+        self.assertIn('-j REJECT', self.chain('iptables-filter'))
+
+    def test_action_refuses_to_pause_before_the_play_store_was_found(self):
+        self.hook_by_table()
+        (self.root / 'packages.list').write_text('')
+        self.run_script('service.sh')
+        self.assertIn('not active', self.run_toggle().stdout)
+        self.assertFalse(self.paused.exists())
+
+    def test_filters_a_play_store_installed_after_boot(self):
+        self.hook_by_table()
+        packages = self.root / 'packages.list'
+        line = packages.read_text()
+        packages.write_text('')
+        (self.root / 'watch_limit').write_text('2')
+        self.on_tick(f"echo '{line.strip()}' > '{packages}'")
+        self.run_script('service.sh')
+        self.assertIn(f'--uid-owner {UID} -j REJECT', self.chain('ip6tables-filter'))
+        self.assertIn('rules installed', self.bootlog())
+
+    def test_removal_without_a_full_reboot_stops_the_watchdog(self):
+        # KernelSU's soft restart runs uninstall.sh while the watchdog lives.
+        self.hook_by_table()
+        # No DownloadService to restore, which uninstall.sh does in the background.
+        self.mock(self.bin / 'cmd', 'exit 0')
+        (self.root / 'watch_limit').write_text('3')
+        self.on_tick(f'sh "{self.moddir / "uninstall.sh"}"; mkdir -p "{self.state}"')
+        self.run_script('service.sh')
+        self.assertEqual(self.watch_delays(), [30])
+        self.assertEqual(list(self.root.glob('chain-*')) + list(self.root.glob('hook-*')), [])
 
     def test_resume_keeps_a_problem_that_service_found(self):
         self.hook_by_table()
@@ -310,9 +386,7 @@ esac''')
         self.hook_by_table()
         self.paused.write_text(f'{uptime() + 600}\n')
         (self.root / 'watch_limit').write_text('2')
-        sleep = self.bin / 'sleep'
-        sleep.write_text(sleep.read_text().replace(
-            'echo tick', f'rm -f "{self.root}"/hook-*; echo tick'))
+        self.on_tick(f'rm -f "{self.root}"/hook-*')
         self.run_script('service.sh')
         self.assertNotIn('lost its jump', self.bootlog())
         self.assertFalse(list(self.root.glob('hook-*')))
@@ -512,7 +586,7 @@ esac''')
         (self.root / 'fail').write_text('-I OUTPUT\n')
         result = self.run_toggle()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Reboot', result.stdout)
+        self.assertIn('Could not turn the filter back on', result.stdout)
         self.assertTrue(self.paused.exists())
 
     def test_resume_command_does_nothing_unless_paused(self):
@@ -527,12 +601,17 @@ esac''')
         self.run_script('service.sh')
         self.assertTrue(self.paused.exists())
         self.assertNotIn('resumed', self.bootlog())
+        # The start does not take the download settings from a pause.
+        self.assertFalse((self.root / 'pm.log').exists())
+        self.assertFalse((self.root / 'dumpsys.log').exists())
 
         self.paused.write_text(f'{uptime() - 1}\n')
         (self.root / 'watch').unlink()
         self.run_script('service.sh')
         self.assertFalse(self.paused.exists())
         self.assertIn('resumed', self.bootlog())
+        self.assertIn('disable --user 0 ', (self.root / 'pm.log').read_text())
+        self.assertIn('whitelist -com.android.vending', (self.root / 'dumpsys.log').read_text())
 
     def test_watchdog_disables_download_service_for_user_created_after_boot(self):
         users = self.root / 'users'

@@ -8,7 +8,9 @@ CHAIN="playstore_xray"
 DOWNLOAD_COMPONENT="com.android.vending/com.google.android.finsky.downloadservice.DownloadService"
 DOWNLOAD_MARKER="$STATE/downloadservice_disabled_by_module"
 
-# The chains only exist if the module is removed without a reboot.
+# After a KernelSU soft restart, the chains, Xray, and the watchdog still exist.
+# The watchdog stops without this file, so it does not add the rules back.
+rm -f /dev/playstore_xray_privacy_filter.watchdog.pid
 for SPEC in "iptables filter" "ip6tables filter" "iptables nat"; do
     # shellcheck disable=SC2086 # split "binary table"
     set -- $SPEC

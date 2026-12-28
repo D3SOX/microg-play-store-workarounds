@@ -6,9 +6,11 @@ STATE="/data/adb/playstore_xray_privacy_filter"
 BOOTLOG="$STATE/boot.log"
 XRAY="$MODDIR/bin/xray"
 
-# /dev is tmpfs, so these files cannot survive a reboot. The PID file cannot
-# point at a recycled PID, and a reboot always ends a pause.
+# /dev is tmpfs, so these files do not survive a reboot, which always ends a
+# pause.
 PIDFILE="/dev/playstore_xray_privacy_filter.xray.pid"
+# The PID of the service.sh that watches the filter.
+WATCHDOG="/dev/playstore_xray_privacy_filter.watchdog.pid"
 # Holds the resume time in seconds since boot, which clock changes cannot move.
 PAUSED="/dev/playstore_xray_privacy_filter.paused"
 LOCK="/dev/playstore_xray_privacy_filter.lock"
@@ -52,13 +54,14 @@ hooked() {
 
 # Puts $1 in brackets before the module description, which root managers show.
 # awk replaces the previous brackets: dash and BusyBox ash garble some UTF-8
-# bytes in ${var#pattern}.
+# bytes in ${var#pattern}. No [] in the patterns: the root managers' x86_64
+# BusyBox crashes when it compares one with an emoji.
 set_description() {
     prop="$MODDIR/module.prop"
     [ -f "$prop" ] || return 0
     if ! awk -v status="$1" '/^description=/ {
             d = substr($0, 13)
-            sub(/^\[[^]]*\] /, "", d)
+            if (substr(d, 1, 1) == "[") d = substr(d, index(d, "] ") + 2)
             $0 = "description=[" status "] " d
         } { print }' "$prop" > "$prop.$$"; then
         rm -f "$prop.$$"

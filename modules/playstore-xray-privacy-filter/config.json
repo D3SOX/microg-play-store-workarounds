@@ -17,20 +17,9 @@
       "sniffing": {
         "enabled": true,
         "destOverride": [
-          "http",
           "tls"
         ],
         "routeOnly": true
-      }
-    },
-    {
-      "tag": "playstore-dns",
-      "listen": "127.0.0.1",
-      "port": 10853,
-      "protocol": "tunnel",
-      "settings": {
-        "allowedNetwork": "udp",
-        "followRedirect": true
       }
     }
   ],
@@ -68,13 +57,6 @@
           "playstore-tcp"
         ],
         "outboundTag": "block"
-      },
-      {
-        "type": "field",
-        "inboundTag": [
-          "playstore-dns"
-        ],
-        "outboundTag": "direct"
       }
     ]
   }
