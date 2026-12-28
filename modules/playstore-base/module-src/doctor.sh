@@ -11,7 +11,8 @@ MODULES="/data/adb/modules"
 OMK_DIR="/data/misc/keystore/omk"
 OMK_CONFIG="$OMK_DIR/config.toml"
 MICROG_PREFS="/data/data/com.google.android.gms/shared_prefs/com.google.android.gms_preferences.xml"
-PIF_PROFILE="$MODULES/playintegrityfix/custom.pif.prop"
+# post-fs-data.sh creates this once it has mounted the Play Store over FakeStore.
+MOUNTED="/dev/playstore_base.mounted"
 # The privileged permissions that the Play Store needs from the allowlist.
 PLAY_PERMISSIONS="INSTALL_PACKAGES GET_ACCOUNTS_PRIVILEGED WRITE_SECURE_SETTINGS MANAGE_USERS FOREGROUND_SERVICE_SYSTEM_EXEMPTED GET_ROLE_HOLDERS"
 # OhMyKeymint must answer attestation requests of these apps.
@@ -90,6 +91,8 @@ check_play_store() {
         hint "If it is microG Companion, uninstall it and install the Play Store, as in step 4."
     fi
     paths=$(echo "$dump" | sed -n 's/^ *codePath=//p')
+    # Without the mount, this path is the ROM's own FakeStore.
+    [ -e "$MOUNTED" ] || paths=$(echo "$paths" | grep -v /priv-app/FakeStore)
     case "$paths" in
         */priv-app/*) ok "Privileged system copy in $(echo "$paths" | grep /priv-app/ | head -n 1)" ;;
         *)
@@ -104,7 +107,6 @@ check_play_store() {
             hint "Install the same APK again with adb install -r."
             ;;
     esac
-    # The permissions of the package that runs come first.
     missing=""
     for perm in $PLAY_PERMISSIONS; do
         echo "$dump" | grep -q "android\.permission\.$perm: granted=true" || missing="$missing $perm"
@@ -113,7 +115,7 @@ check_play_store() {
         ok "Privileged permissions are granted"
     else
         fail "Not granted:$missing"
-        hint "See \"Check the Play Store\" in the README."
+        hint "Flash this module again to copy the installed Play Store. See \"Updates\" in the module README."
     fi
 }
 
@@ -164,8 +166,12 @@ check_attestation() {
         warn "No Zygisk implementation found. Play Integrity Fork needs one."
     fi
 
+    # Play Integrity Fork uses the ID playintegrityfork after v19.
+    pif=playintegrityfix
+    ! enabled playintegrityfork || pif=playintegrityfork
+    PIF_PROFILE="$MODULES/$pif/custom.pif.prop"
     pif_patch=""
-    if ! enabled playintegrityfix; then
+    if ! enabled "$pif"; then
         fail "Play Integrity Fork is not enabled."
     elif [ ! -f "$PIF_PROFILE" ]; then
         fail "Play Integrity Fork has no custom.pif.prop profile."
@@ -193,6 +199,11 @@ check_attestation() {
         *) ok "Keystore module:$keystores" ;;
     esac
     enabled oh_my_keymint || return 0
+    if [ ! -f "$OMK_CONFIG" ]; then
+        fail "OhMyKeymint has no config.toml."
+        hint "Boot once with OhMyKeymint enabled."
+        return
+    fi
 
     missing=""
     # The entries of the scoop array, without comments.
@@ -211,8 +222,8 @@ check_attestation() {
         differ="" unknown=""
         for key in boot_patchlevel os_patchlevel vendor_patchlevel; do
             value=$(omk_patch "$key")
-            if [ -z "$value" ]; then
-                unknown="$unknown $key"
+            if [ -z "$value" ] && [ "$key" = boot_patchlevel ]; then
+                unknown=" $key"
             elif [ "$value" != "$pif_patch" ]; then
                 differ="$differ $key"
             fi
@@ -220,10 +231,13 @@ check_attestation() {
         if [ -n "$differ" ]; then
             fail "Set$differ in OhMyKeymint's config.toml to $pif_patch, the profile's patch level."
             [ ! -f "$MODULES/omk_keybox_updater/patchlevels.sh" ] || hint "Run su -c 'sh $MODULES/omk_keybox_updater/patchlevels.sh' to set them."
-        elif [ "$unknown" != " boot_patchlevel os_patchlevel vendor_patchlevel" ]; then
+        else
             ok "OhMyKeymint's patch levels match the profile ($pif_patch)"
         fi
         [ -z "$unknown" ] || hint "Not checked, because OhMyKeymint reads it from the boot image:$unknown"
+    elif enabled "$pif" && [ -f "$PIF_PROFILE" ]; then
+        warn "The Play Integrity Fork profile sets no security patch, so OhMyKeymint's patch levels were not checked."
+        hint "Uncomment ro.build.version.security_patch in custom.pif.prop, or generate the profile again."
     fi
 
     [ -s "$OMK_DIR/keybox.xml" ] || fail "OhMyKeymint has no keybox.xml. See \"Keybox\" in the README."

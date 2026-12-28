@@ -21,6 +21,9 @@ installed_apk() {
 }
 
 rm -f "$APPS/FakeStore/PUT_PLAYSTORE_APK_HERE.txt"
+# This ZIP can have another APK at the same path, so make post-fs-data.sh drop
+# the cached parse of the old one at the next boot.
+rm -f /data/adb/playstore_base_initialized_v2
 
 if [ -f "$PLAY_APK" ]; then
     ui_print "- Using the Play Store APK in this ZIP."

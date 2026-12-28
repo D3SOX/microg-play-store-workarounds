@@ -43,7 +43,6 @@ bind() {
     mount -o bind "$1" "$2"
     RC=$?
     echo "mount rc=$RC"
-    sha256sum "$1" "$2"
     ls -lZ "$2"
     return $RC
 }
